@@ -53,6 +53,7 @@ python -m venv .venv
    - `VERSION.txt` と `build\jpegli-version.txt`（CI の zip 名用、`<jpegli-version>-<short-commit>` 形式）は、サブモジュールの上流コミット（フルハッシュ・日付）と `jpegli\lib\CMakeLists.txt` のバージョンから生成する。
 
 - 2〜4 の CMake 構成では `pljpegli\trim_paths.cmake` を `CMAKE_PROJECT_INCLUDE` で注入し、MSVC の `/d1trimfile:<リポジトリルート>` を全コンパイルに適用します。これにより `__FILE__` にビルド環境の絶対パスが残りません（リポジトリには特定のユーザー名やパスをハードコードしません）。
+- 新しい CMake（4 系以降）では、古い `cmake_minimum_required` を持つ third_party（libjpeg-turbo など）がエラーになるため、全構成に `-DCMAKE_POLICY_VERSION_MINIMUM=3.5` を渡しています（古い CMake では無視されます）。
 - ビルドログは `build\*.log` に出力されます（Git 管理外）。
 - ビルド後、zlib の CMake がリネームした `third_party/zlib/zconf.h` を元に戻し、`jpegli` サブモジュールをクリーンに保ちます。
 

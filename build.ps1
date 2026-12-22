@@ -157,7 +157,7 @@ $jpegTurboBuild = Join-Path $buildDir 'deps\libjpeg-turbo'
 $jpegTurboPrefix = (Join-Path $depsDir 'libjpeg-turbo') -replace '\\', '/'
 $jpegTurboBuildFwd = $jpegTurboBuild -replace '\\', '/'
 $jpegTurboSrcFwd = $jpegTurboSrc -replace '\\', '/'
-Invoke-DevStep 'libjpeg-turbo-configure' ("`"$cmake`" -S `"$jpegTurboSrcFwd`" -B `"$jpegTurboBuildFwd`" -G Ninja -DCMAKE_MAKE_PROGRAM=`"$ninja`" -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=`"$jpegTurboPrefix`" -DENABLE_SHARED=OFF -DENABLE_STATIC=ON -DWITH_SIMD=OFF -DWITH_TURBOJPEG=OFF -DWITH_TOOLS=OFF -DWITH_TESTS=OFF -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded $trimArgs")
+Invoke-DevStep 'libjpeg-turbo-configure' ("`"$cmake`" -S `"$jpegTurboSrcFwd`" -B `"$jpegTurboBuildFwd`" -G Ninja -DCMAKE_MAKE_PROGRAM=`"$ninja`" -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=`"$jpegTurboPrefix`" -DENABLE_SHARED=OFF -DENABLE_STATIC=ON -DWITH_SIMD=OFF -DWITH_TURBOJPEG=OFF -DWITH_TOOLS=OFF -DWITH_TESTS=OFF -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DCMAKE_POLICY_VERSION_MINIMUM=3.5 $trimArgs")
 Invoke-DevStep 'libjpeg-turbo-build' ("`"$cmake`" --build `"$jpegTurboBuildFwd`" && `"$cmake`" --install `"$jpegTurboBuildFwd`"")
 
 # --- 3. jpegli tools (cjpegli / djpegli) ------------------------------------
@@ -186,6 +186,7 @@ $cfg = @(
   "-DJPEG_LIBRARY_RELEASE=`"$jpegLib`"",
   "-DJPEG_INCLUDE_DIR=`"$jpegInc`"",
   "-DCMAKE_PREFIX_PATH=`"$jpegTurboPrefix`"",
+  '-DCMAKE_POLICY_VERSION_MINIMUM=3.5',
   $trimArgs
 ) -join ' '
 Invoke-DevStep 'jpegli-configure' $cfg
@@ -196,7 +197,7 @@ Write-Step '4/5 Building pljpegli.exe (front-end)'
 $wrapperSrc = (Join-Path $root 'pljpegli') -replace '\\', '/'
 $wrapperBuild = (Join-Path $buildDir 'pljpegli') -replace '\\', '/'
 $versionArg = if ($Version) { "-DPLJPEGLI_VERSION=`"$Version`"" } else { '' }
-Invoke-DevStep 'pljpegli-configure' ("`"$cmake`" -S `"$wrapperSrc`" -B `"$wrapperBuild`" -G Ninja -DCMAKE_MAKE_PROGRAM=`"$ninja`" -DCMAKE_BUILD_TYPE=Release -DJPEGLI_ROOT=`"$jpegliSrcFwd`" -DJPEGLI_BUILD=`"$jpegliBuildFwd`" $versionArg $trimArgs")
+Invoke-DevStep 'pljpegli-configure' ("`"$cmake`" -S `"$wrapperSrc`" -B `"$wrapperBuild`" -G Ninja -DCMAKE_MAKE_PROGRAM=`"$ninja`" -DCMAKE_BUILD_TYPE=Release -DJPEGLI_ROOT=`"$jpegliSrcFwd`" -DJPEGLI_BUILD=`"$jpegliBuildFwd`" -DCMAKE_POLICY_VERSION_MINIMUM=3.5 $versionArg $trimArgs")
 Invoke-DevStep 'pljpegli-build' ("`"$cmake`" --build `"$wrapperBuild`" --parallel")
 
 # --- 5. Package dist/ (main) and dist-tools/ (upstream tools) ----------------
