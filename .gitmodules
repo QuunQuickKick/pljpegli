@@ -1,0 +1,3 @@
+[submodule "jpegli"]
+	path = jpegli
+	url = https://github.com/google/jpegli.git

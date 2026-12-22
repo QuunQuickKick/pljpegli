@@ -1,0 +1,153 @@
+#include "encode.h"
+
+#include <csetjmp>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+
+#include "lib/jpegli/encode.h"
+
+namespace pl {
+namespace {
+
+struct JpegliErrorMgr {
+  jpeg_error_mgr pub;
+  jmp_buf env;
+  char message[JMSG_LENGTH_MAX];
+};
+
+void ErrorExit(j_common_ptr cinfo) {
+  JpegliErrorMgr* err = reinterpret_cast<JpegliErrorMgr*>(cinfo->err);
+  err->message[0] = '\0';
+  if (cinfo->err->format_message) {
+    (*cinfo->err->format_message)(cinfo, err->message);
+  }
+  longjmp(err->env, 1);
+}
+
+// Reads the CICP transfer function code from an ICC profile ('cicp' tag),
+// mirroring what jpegli's own cjpegli tool does. Returns 2 (unknown) if absent.
+int LookupCicpTransferFunction(const std::vector<uint8_t>& icc) {
+  const uint8_t kUnknownTf = 2;
+  if (icc.size() < 132) return kUnknownTf;
+  auto be32 = [](const uint8_t* p) -> uint32_t {
+    return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) |
+           ((uint32_t)p[2] << 8) | (uint32_t)p[3];
+  };
+  uint32_t tag_count = be32(icc.data() + 128);
+  if (icc.size() < 132 + 12ull * tag_count) return kUnknownTf;
+  for (uint32_t i = 0; i < tag_count; ++i) {
+    const uint8_t* e = icc.data() + 132 + 12 * i;
+    if (memcmp(e, "cicp", 4) != 0) continue;
+    uint32_t offset = be32(e + 4);
+    uint32_t size = be32(e + 8);
+    if (size < 12 || (uint64_t)offset + 12 > icc.size()) return kUnknownTf;
+    const uint8_t* tag = icc.data() + offset;
+    if (memcmp(tag, "cicp", 4) != 0) return kUnknownTf;
+    return tag[9];
+  }
+  return kUnknownTf;
+}
+
+}  // namespace
+
+bool EncodeJpegli(const DecodedImage& img, const EncodeOptions& opt,
+                  std::vector<uint8_t>* out, std::string* err) {
+  out->clear();
+  if (img.width == 0 || img.height == 0 || img.pixels.empty()) {
+    *err = "empty image";
+    return false;
+  }
+  const size_t bytes_per_sample = img.is_16bit ? 2 : 1;
+  const size_t row_bytes =
+      (size_t)img.width * img.channels * bytes_per_sample;
+  if (img.pixels.size() < row_bytes * img.height) {
+    *err = "pixel buffer is smaller than expected";
+    return false;
+  }
+
+  jpeg_compress_struct cinfo;
+  memset(&cinfo, 0, sizeof(cinfo));
+  JpegliErrorMgr jerr;
+  memset(&jerr, 0, sizeof(jerr));
+  cinfo.err = jpegli_std_error(&jerr.pub);
+  jerr.pub.error_exit = ErrorExit;
+
+  unsigned char* outbuf = nullptr;
+  unsigned long outsize = 0;
+
+  if (setjmp(jerr.env)) {
+    *err = jerr.message[0] ? jerr.message : "jpegli encoding failed";
+    if (outbuf) free(outbuf);
+    jpegli_destroy_compress(&cinfo);
+    return false;
+  }
+
+  jpegli_create_compress(&cinfo);
+  jpegli_mem_dest(&cinfo, &outbuf, &outsize);
+  cinfo.image_width = img.width;
+  cinfo.image_height = img.height;
+  cinfo.input_components = img.channels;
+  cinfo.in_color_space = (img.channels == 1) ? JCS_GRAYSCALE : JCS_RGB;
+
+  if (!img.icc.empty()) {
+    jpegli_set_cicp_transfer_function(&cinfo,
+                                      LookupCicpTransferFunction(img.icc));
+  }
+  jpegli_set_defaults(&cinfo);
+
+  if (img.channels == 3) {
+    int h = 1, v = 1;
+    if (opt.chroma == "440") {
+      h = 1;
+      v = 2;
+    } else if (opt.chroma == "422") {
+      h = 2;
+      v = 1;
+    } else if (opt.chroma == "420") {
+      h = 2;
+      v = 2;
+    }
+    cinfo.comp_info[0].h_samp_factor = h;
+    cinfo.comp_info[0].v_samp_factor = v;
+    for (int i = 1; i < cinfo.num_components; ++i) {
+      cinfo.comp_info[i].h_samp_factor = 1;
+      cinfo.comp_info[i].v_samp_factor = 1;
+    }
+  }
+
+  jpegli_enable_adaptive_quantization(&cinfo, opt.adaptive_quant ? TRUE : FALSE);
+  if (opt.use_quality) {
+    jpegli_set_distance(&cinfo, jpegli_quality_to_distance(opt.quality), TRUE);
+  } else {
+    jpegli_set_distance(&cinfo, opt.distance, TRUE);
+  }
+  jpegli_set_progressive_level(&cinfo, opt.progressive);
+  cinfo.optimize_coding = TRUE;
+  jpegli_set_input_format(&cinfo, img.is_16bit ? JPEGLI_TYPE_UINT16
+                                               : JPEGLI_TYPE_UINT8,
+                          JPEGLI_NATIVE_ENDIAN);
+  jpegli_start_compress(&cinfo, TRUE);
+
+  if (opt.keep_icc && !img.icc.empty()) {
+    jpegli_write_icc_profile(&cinfo, img.icc.data(),
+                             (unsigned int)img.icc.size());
+  }
+  if (opt.keep_exif && !img.exif.empty() && img.exif.size() <= 65533) {
+    jpegli_write_marker(&cinfo, JPEG_APP0 + 1, img.exif.data(),
+                        (unsigned int)img.exif.size());
+  }
+
+  for (uint32_t y = 0; y < img.height; ++y) {
+    JSAMPROW row = const_cast<JSAMPROW>(img.pixels.data() + (size_t)y * row_bytes);
+    jpegli_write_scanlines(&cinfo, &row, 1);
+  }
+  jpegli_finish_compress(&cinfo);
+  out->assign(outbuf, outbuf + outsize);
+  free(outbuf);
+  outbuf = nullptr;
+  jpegli_destroy_compress(&cinfo);
+  return true;
+}
+
+}  // namespace pl

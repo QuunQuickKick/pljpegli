@@ -1,0 +1,252 @@
+#requires -Version 5.1
+<#
+.SYNOPSIS
+  Builds jpegli (cjpegli.exe / djpegli.exe) and the pljpegli front-end
+  pljpegli.exe for Windows x64 and packages them into .\dist.
+
+.DESCRIPTION
+  Requirements:
+    * Visual Studio 2022 Build Tools (or VS 2022) with the C++ x64 toolchain
+      and the bundled CMake + Ninja (both ship with the VS installer).
+    * Git, PowerShell 5.1+.
+  No NASM, vcpkg or system libraries are needed: libpng/zlib/highway/lcms/
+  sjpeg come from the jpegli submodules, and libjpeg-turbo is built from its
+  submodule as a static library.
+
+.PARAMETER Clean
+  Remove .\build, .\deps and .\dist before building.
+
+.PARAMETER SkipTests
+  Do not run the Python end-to-end tests after packaging.
+#>
+[CmdletBinding()]
+param(
+  [switch]$Clean,
+  [switch]$SkipTests
+)
+
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $MyInvocation.MyCommand.Path
+$jpegliSrc = Join-Path $root 'jpegli'
+$depsDir = Join-Path $root 'deps'
+$buildDir = Join-Path $root 'build'
+$distDir = Join-Path $root 'dist'
+
+function Write-Step([string]$msg) {
+  Write-Host ''
+  Write-Host "=== $msg ===" -ForegroundColor Cyan
+}
+
+function Fail([string]$msg) {
+  Write-Host "ERROR: $msg" -ForegroundColor Red
+  exit 1
+}
+
+# --- Locate Visual Studio Build Tools --------------------------------------
+$vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+if (-not (Test-Path $vswhere)) { Fail 'vswhere.exe not found. Install Visual Studio 2022 Build Tools.' }
+$vsPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+if (-not $vsPath) { Fail 'No Visual Studio installation with the C++ x64 toolchain was found.' }
+$vsPath = ($vsPath | Select-Object -First 1).Trim()
+$vsDevCmd = Join-Path $vsPath 'Common7\Tools\VsDevCmd.bat'
+$cmake = Join-Path $vsPath 'Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe'
+$ninja = Join-Path $vsPath 'Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja\ninja.exe'
+if (-not (Test-Path $cmake)) { $cmake = (Get-Command cmake -ErrorAction SilentlyContinue).Source }
+if (-not (Test-Path $ninja)) { $ninja = (Get-Command ninja -ErrorAction SilentlyContinue).Source }
+if (-not $cmake -or -not $ninja) { Fail 'cmake.exe / ninja.exe not found.' }
+if (-not (Test-Path $vsDevCmd)) { Fail "VsDevCmd.bat not found at $vsDevCmd" }
+
+Write-Host "Visual Studio : $vsPath"
+Write-Host "CMake         : $cmake"
+Write-Host "Ninja         : $ninja"
+
+function Invoke-DevStep {
+  param([string]$Name, [string]$CommandLine)
+  $bat = Join-Path $env:TEMP 'jpegli_build_step.bat'
+  $log = Join-Path $buildDir "$Name.log"
+  if (-not (Test-Path $buildDir)) { New-Item -ItemType Directory -Path $buildDir | Out-Null }
+  $content = "@echo off`r`ncall `"$vsDevCmd`" -arch=x64 -host_arch=x64 -no_logo >nul 2>&1`r`nif errorlevel 1 exit /b 1`r`n$CommandLine`r`n"
+  Set-Content -Path $bat -Value $content -Encoding OEM
+  $prev = $ErrorActionPreference
+  $ErrorActionPreference = 'Continue'
+  & cmd.exe /d /c "`"$bat`"" *> $log
+  $code = $LASTEXITCODE
+  $ErrorActionPreference = $prev
+  if ($code -ne 0) {
+    Write-Host "--- last lines of $log ---" -ForegroundColor Yellow
+    Get-Content $log -Tail 30 | ForEach-Object { Write-Host $_ }
+    Fail "Step '$Name' failed with exit code $code"
+  }
+  Write-Host "  $Name : ok"
+}
+
+if ($Clean) {
+  Write-Step 'Cleaning build/, deps/ and dist/'
+  foreach ($d in @($buildDir, $depsDir, $distDir)) {
+    if (Test-Path $d) { Remove-Item -Recurse -Force $d }
+  }
+}
+if (-not (Test-Path $buildDir)) { New-Item -ItemType Directory -Path $buildDir | Out-Null }
+
+# --- 1. Submodules ----------------------------------------------------------
+Write-Step '1/5 Preparing jpegli submodules'
+if (-not (Test-Path (Join-Path $jpegliSrc 'CMakeLists.txt'))) {
+  if (Test-Path (Join-Path $root '.git')) {
+    Write-Host '  initializing jpegli submodule ...'
+    & git -C $root submodule update --init --depth 1 --recommend-shallow jpegli
+    if ($LASTEXITCODE -ne 0) { Fail 'git submodule update --init jpegli failed' }
+  }
+}
+if (-not (Test-Path (Join-Path $jpegliSrc 'CMakeLists.txt'))) {
+  Fail "jpegli source tree not found at $jpegliSrc. Run 'git submodule update --init --depth 1 jpegli' first."
+}
+$needed = @(
+  'third_party/highway', 'third_party/lcms', 'third_party/skcms', 'third_party/libpng',
+  'third_party/zlib', 'third_party/libjpeg-turbo', 'third_party/sjpeg'
+)
+$status = & git -C $jpegliSrc submodule status 2>&1
+if ($LASTEXITCODE -ne 0) { Fail 'git submodule status failed' }
+$missing = @()
+foreach ($line in $status) {
+  if ($line -match '^-') {
+    $path = ($line -split '\s+')[1]
+    if ($needed -contains $path) { $missing += $path }
+  }
+}
+if ($missing.Count -gt 0) {
+  Write-Host "  initializing: $($missing -join ', ')"
+  & git -C $jpegliSrc submodule update --init --depth 1 --recommend-shallow @missing
+  if ($LASTEXITCODE -ne 0) { Fail 'git submodule update failed' }
+} else {
+  Write-Host '  all required submodules are present'
+}
+
+# --- 2. libjpeg-turbo (static, used for JPEG input decoding in cjpegli) -----
+Write-Step '2/5 Building libjpeg-turbo (static, for JPEG input support)'
+$rootFwd = $root -replace '\\', '/'
+$trimInclude = (Join-Path $root 'pljpegli\trim_paths.cmake') -replace '\\', '/'
+# /d1trimfile keeps the builder's absolute source paths out of the binaries.
+$trimArgs = "-DCMAKE_PROJECT_INCLUDE=`"$trimInclude`" -DPLJPEGLI_TRIM_ROOT=`"$rootFwd`""
+$jpegTurboSrc = Join-Path $jpegliSrc 'third_party\libjpeg-turbo'
+$jpegTurboBuild = Join-Path $buildDir 'deps\libjpeg-turbo'
+$jpegTurboPrefix = (Join-Path $depsDir 'libjpeg-turbo') -replace '\\', '/'
+$jpegTurboBuildFwd = $jpegTurboBuild -replace '\\', '/'
+$jpegTurboSrcFwd = $jpegTurboSrc -replace '\\', '/'
+Invoke-DevStep 'libjpeg-turbo-configure' ("`"$cmake`" -S `"$jpegTurboSrcFwd`" -B `"$jpegTurboBuildFwd`" -G Ninja -DCMAKE_MAKE_PROGRAM=`"$ninja`" -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=`"$jpegTurboPrefix`" -DENABLE_SHARED=OFF -DENABLE_STATIC=ON -DWITH_SIMD=OFF -DWITH_TURBOJPEG=OFF -DWITH_TOOLS=OFF -DWITH_TESTS=OFF -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded $trimArgs")
+Invoke-DevStep 'libjpeg-turbo-build' ("`"$cmake`" --build `"$jpegTurboBuildFwd`" && `"$cmake`" --install `"$jpegTurboBuildFwd`"")
+
+# --- 3. jpegli tools (cjpegli / djpegli) ------------------------------------
+Write-Step '3/5 Building jpegli tools (cjpegli.exe / djpegli.exe)'
+$jpegliBuild = Join-Path $buildDir 'jpegli'
+$jpegliBuildFwd = $jpegliBuild -replace '\\', '/'
+$jpegliSrcFwd = $jpegliSrc -replace '\\', '/'
+$jpegLib = (Join-Path $jpegTurboPrefix 'lib/jpeg-static.lib') -replace '\\', '/'
+$jpegInc = (Join-Path $jpegTurboPrefix 'include') -replace '\\', '/'
+$cfg = @(
+  "`"$cmake`" -S `"$jpegliSrcFwd`" -B `"$jpegliBuildFwd`" -G Ninja -DCMAKE_MAKE_PROGRAM=`"$ninja`"",
+  '-DCMAKE_BUILD_TYPE=Release',
+  '-DBUILD_TESTING=OFF',
+  '-DJPEGLI_STATIC=ON',
+  '-DJPEGLI_BUNDLE_LIBPNG=ON',
+  '-DJPEGLI_ENABLE_DOXYGEN=OFF',
+  '-DJPEGLI_ENABLE_MANPAGES=OFF',
+  '-DJPEGLI_ENABLE_JNI=OFF',
+  '-DJPEGLI_ENABLE_BENCHMARK=OFF',
+  '-DJPEGLI_ENABLE_DEVTOOLS=OFF',
+  '-DJPEGLI_ENABLE_FUZZERS=OFF',
+  '-DJPEGLI_ENABLE_OPENEXR=OFF',
+  '-DJPEGLI_ENABLE_SJPEG=ON',
+  "-DJPEG_LIBRARY=`"$jpegLib`"",
+  "-DJPEG_LIBRARY_RELEASE=`"$jpegLib`"",
+  "-DJPEG_INCLUDE_DIR=`"$jpegInc`"",
+  "-DCMAKE_PREFIX_PATH=`"$jpegTurboPrefix`"",
+  $trimArgs
+) -join ' '
+Invoke-DevStep 'jpegli-configure' $cfg
+Invoke-DevStep 'jpegli-build' ("`"$cmake`" --build `"$jpegliBuildFwd`" --target cjpegli djpegli --parallel")
+
+# --- 4. pljpegli (PhotoLab-compatible front-end) ----------------------------
+Write-Step '4/5 Building pljpegli.exe (front-end)'
+$wrapperSrc = (Join-Path $root 'pljpegli') -replace '\\', '/'
+$wrapperBuild = (Join-Path $buildDir 'pljpegli') -replace '\\', '/'
+Invoke-DevStep 'pljpegli-configure' ("`"$cmake`" -S `"$wrapperSrc`" -B `"$wrapperBuild`" -G Ninja -DCMAKE_MAKE_PROGRAM=`"$ninja`" -DCMAKE_BUILD_TYPE=Release -DJPEGLI_ROOT=`"$jpegliSrcFwd`" -DJPEGLI_BUILD=`"$jpegliBuildFwd`" $trimArgs")
+Invoke-DevStep 'pljpegli-build' ("`"$cmake`" --build `"$wrapperBuild`" --parallel")
+
+# --- 5. Package dist/ --------------------------------------------------------
+Write-Step '5/5 Packaging dist/'
+if (Test-Path $distDir) { Remove-Item -Recurse -Force $distDir }
+New-Item -ItemType Directory -Path $distDir | Out-Null
+New-Item -ItemType Directory -Path (Join-Path $distDir 'licenses') | Out-Null
+
+$files = @(
+  @((Join-Path $jpegliBuild 'tools\cjpegli.exe'), 'cjpegli.exe'),
+  @((Join-Path $jpegliBuild 'tools\djpegli.exe'), 'djpegli.exe'),
+  @((Join-Path $buildDir 'pljpegli\pljpegli.exe'), 'pljpegli.exe'),
+  @((Join-Path $root 'pljpegli\pljpegli.ini'), 'pljpegli.ini')
+)
+foreach ($f in $files) {
+  if (-not (Test-Path $f[0])) { Fail "Missing build artifact: $($f[0])" }
+  Copy-Item $f[0] (Join-Path $distDir $f[1]) -Force
+}
+$readme = Join-Path $root 'README.md'
+if (Test-Path $readme) { Copy-Item $readme (Join-Path $distDir 'README.md') -Force }
+foreach ($doc in @('LICENSE', 'THIRD_PARTY_NOTICES.md')) {
+  $p = Join-Path $root $doc
+  if (Test-Path $p) { Copy-Item $p (Join-Path $distDir $doc) -Force }
+}
+
+# License files copied by the jpegli CMake build + submodule licenses.
+Get-ChildItem $jpegliBuild -Filter 'LICENSE*' -File -ErrorAction SilentlyContinue | ForEach-Object {
+  $name = if ($_.Name -eq 'LICENSE.jpeg-xl') { 'jpegli-LICENSE' } else { $_.Name }
+  Copy-Item $_.FullName (Join-Path $distDir ('licenses\' + $name)) -Force
+}
+$extraLicenses = @(
+  @((Join-Path $jpegliSrc 'PATENTS'), 'jpegli-PATENTS'),
+  @((Join-Path $jpegliSrc 'third_party\libjpeg-turbo\LICENSE.md'), 'libjpeg-turbo-LICENSE.md'),
+  @((Join-Path $jpegliSrc 'third_party\libjpeg-turbo\README.ijg'), 'libjpeg-turbo-README.ijg'),
+  @((Join-Path $jpegliSrc 'third_party\zlib\LICENSE'), 'zlib-LICENSE'),
+  @((Join-Path $jpegliSrc 'third_party\libpng\LICENSE'), 'libpng-LICENSE')
+)
+foreach ($l in $extraLicenses) {
+  if (Test-Path $l[0]) { Copy-Item $l[0] (Join-Path $distDir ('licenses\' + $l[1])) -Force }
+}
+
+Write-Host ''
+Get-ChildItem $distDir -File | Sort-Object Name | ForEach-Object {
+  Write-Host ("  {0,-16} {1,12:N0} bytes" -f $_.Name, $_.Length)
+}
+Write-Host ("  licenses/        {0} files" -f (Get-ChildItem (Join-Path $distDir 'licenses')).Count)
+
+# --- Optional tests ----------------------------------------------------------
+if (-not $SkipTests) {
+  $venvPy = Join-Path $root '.venv\Scripts\python.exe'
+  if (Test-Path $venvPy) {
+    Write-Step 'Running tests'
+    if (-not (Test-Path (Join-Path $root 'tests\data\photo_srgb_16.tif'))) {
+      Write-Host '  generating tests/data ...'
+      & $venvPy (Join-Path $root 'tests\make_testdata.py')
+      if ($LASTEXITCODE -ne 0) { Fail 'tests\make_testdata.py failed' }
+    }
+    & $venvPy (Join-Path $root 'tests\run_tests.py')
+    if ($LASTEXITCODE -ne 0) { Fail 'tests failed' }
+  } else {
+    Write-Host '(.venv not found: skipping Python tests)'
+    Write-Host '  To run tests: python -m venv .venv; .\.venv\Scripts\python.exe -m pip install -r tests\requirements.txt; .\build.ps1'
+  }
+}
+
+# --- Keep the jpegli submodule clean -----------------------------------------
+# zlib's CMake renames third_party/zlib/zconf.h to zconf.h.included during the
+# jpegli configure step. Restore it so the submodule worktree stays clean.
+$zlibDir = Join-Path $jpegliSrc 'third_party\zlib'
+if ((Test-Path (Join-Path $zlibDir '.git')) -and
+    (Test-Path (Join-Path $zlibDir 'zconf.h.included')) -and
+    -not (Test-Path (Join-Path $zlibDir 'zconf.h'))) {
+  & git -C $zlibDir checkout -- zconf.h 2>$null
+  if ($LASTEXITCODE -eq 0) {
+    Remove-Item (Join-Path $zlibDir 'zconf.h.included') -Force -ErrorAction SilentlyContinue
+  }
+}
+
+Write-Host ''
+Write-Host "Build complete. Binaries are in: $distDir" -ForegroundColor Green
