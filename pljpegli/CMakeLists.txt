@@ -34,7 +34,7 @@ if(GIT_FOUND)
   endif()
 endif()
 
-set(PLJPEGLI_VERSION "1.0.0")
+set(PLJPEGLI_VERSION "0.1.0" CACHE STRING "pljpegli version")
 
 add_executable(pljpegli WIN32
   src/main.cc

@@ -1,0 +1,112 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  windows-x64:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          cache: 'pip'
+          cache-dependency-path: tests/requirements.txt
+
+      - name: Prepare Python test environment
+        shell: pwsh
+        run: |
+          python -m venv .venv
+          .\.venv\Scripts\python.exe -m pip install --disable-pip-version-check -r tests\requirements.txt
+
+      - name: Determine version
+        id: version
+        shell: pwsh
+        run: |
+          $version = ''
+          if ($env:GITHUB_REF -like 'refs/tags/v*') {
+            $version = $env:GITHUB_REF_NAME.Substring(1)
+            $cmake = Get-Content 'pljpegli\CMakeLists.txt' -Raw
+            if ($cmake -notmatch 'set\(PLJPEGLI_VERSION\s+"([^"]+)"') {
+              Write-Error 'PLJPEGLI_VERSION not found in pljpegli\CMakeLists.txt'
+              exit 1
+            }
+            $defaultVersion = $Matches[1]
+            if ($defaultVersion -ne $version) {
+              Write-Error "Tag version ($version) does not match PLJPEGLI_VERSION in pljpegli\CMakeLists.txt ($defaultVersion)"
+              exit 1
+            }
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+          if ($version) { "asset_version=$version" >> $env:GITHUB_OUTPUT } else { "asset_version=dev" >> $env:GITHUB_OUTPUT }
+
+      - name: Build and test
+        shell: pwsh
+        env:
+          PLJPEGLI_VERSION_OVERRIDE: ${{ steps.version.outputs.version }}
+        run: |
+          if ($env:PLJPEGLI_VERSION_OVERRIDE) {
+            .\build.ps1 -Version $env:PLJPEGLI_VERSION_OVERRIDE
+          } else {
+            .\build.ps1
+          }
+
+      - name: Package release zip
+        id: package
+        shell: pwsh
+        env:
+          ASSET_VERSION: ${{ steps.version.outputs.asset_version }}
+        run: |
+          $zip = "pljpegli-$env:ASSET_VERSION-windows-x64.zip"
+          Compress-Archive -Path dist\* -DestinationPath $zip -Force
+          "zip_name=$zip" >> $env:GITHUB_OUTPUT
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pljpegli-windows-x64
+          path: ${{ steps.package.outputs.zip_name }}
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: windows-x64
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: pljpegli-windows-x64
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          prerelease=()
+          case "$TAG" in *-*) prerelease+=(--prerelease) ;; esac
+          gh release create "$TAG" pljpegli-*-windows-x64.zip \
+            --title "pljpegli $TAG" \
+            --generate-notes \
+            --verify-tag \
+            "${prerelease[@]}"

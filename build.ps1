@@ -20,11 +20,17 @@
 
 .PARAMETER SkipTests
   Do not run the Python end-to-end tests after packaging.
+
+.PARAMETER Version
+  Override the pljpegli version (default: PLJPEGLI_VERSION in
+  pljpegli\CMakeLists.txt, currently 0.1.0). A leading "v" is accepted, so
+  "-Version v0.1.0" and "-Version 0.1.0" are equivalent.
 #>
 [CmdletBinding()]
 param(
   [switch]$Clean,
-  [switch]$SkipTests
+  [switch]$SkipTests,
+  [string]$Version = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -33,6 +39,17 @@ $jpegliSrc = Join-Path $root 'jpegli'
 $depsDir = Join-Path $root 'deps'
 $buildDir = Join-Path $root 'build'
 $distDir = Join-Path $root 'dist'
+
+if ($Version) {
+  $Version = $Version.Trim()
+  if ($Version.StartsWith('v') -or $Version.StartsWith('V')) {
+    $Version = $Version.Substring(1)
+  }
+  if ($Version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$') {
+    Write-Host "ERROR: invalid version '$Version' (expected SemVer such as 0.1.0 or 0.2.0-beta.1)" -ForegroundColor Red
+    exit 1
+  }
+}
 
 function Write-Step([string]$msg) {
   Write-Host ''
@@ -176,7 +193,8 @@ Invoke-DevStep 'jpegli-build' ("`"$cmake`" --build `"$jpegliBuildFwd`" --target 
 Write-Step '4/5 Building pljpegli.exe (front-end)'
 $wrapperSrc = (Join-Path $root 'pljpegli') -replace '\\', '/'
 $wrapperBuild = (Join-Path $buildDir 'pljpegli') -replace '\\', '/'
-Invoke-DevStep 'pljpegli-configure' ("`"$cmake`" -S `"$wrapperSrc`" -B `"$wrapperBuild`" -G Ninja -DCMAKE_MAKE_PROGRAM=`"$ninja`" -DCMAKE_BUILD_TYPE=Release -DJPEGLI_ROOT=`"$jpegliSrcFwd`" -DJPEGLI_BUILD=`"$jpegliBuildFwd`" $trimArgs")
+$versionArg = if ($Version) { "-DPLJPEGLI_VERSION=`"$Version`"" } else { '' }
+Invoke-DevStep 'pljpegli-configure' ("`"$cmake`" -S `"$wrapperSrc`" -B `"$wrapperBuild`" -G Ninja -DCMAKE_MAKE_PROGRAM=`"$ninja`" -DCMAKE_BUILD_TYPE=Release -DJPEGLI_ROOT=`"$jpegliSrcFwd`" -DJPEGLI_BUILD=`"$jpegliBuildFwd`" $versionArg $trimArgs")
 Invoke-DevStep 'pljpegli-build' ("`"$cmake`" --build `"$wrapperBuild`" --parallel")
 
 # --- 5. Package dist/ --------------------------------------------------------
@@ -200,6 +218,10 @@ if (Test-Path $readme) { Copy-Item $readme (Join-Path $distDir 'README.md') -For
 foreach ($doc in @('LICENSE', 'THIRD_PARTY_NOTICES.md')) {
   $p = Join-Path $root $doc
   if (Test-Path $p) { Copy-Item $p (Join-Path $distDir $doc) -Force }
+}
+$docsSrc = Join-Path $root 'docs'
+if (Test-Path $docsSrc) {
+  Copy-Item $docsSrc (Join-Path $distDir 'docs') -Recurse -Force
 }
 
 # License files copied by the jpegli CMake build + submodule licenses.

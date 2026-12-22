@@ -1,0 +1,60 @@
+# 設定（`pljpegli.ini`）
+
+`pljpegli.exe` と同じフォルダの `pljpegli.ini` を読み込みます。`#` / `;` で始まる行はコメントです。PhotoLab はオプションなしで exe を起動するため、この ini が設定の本体になります。コマンドライン引数は ini より優先されます。
+
+## 設定項目
+
+| キー | 既定値 | 説明 |
+|---|---|---|
+| `quality` | （未設定） | 画質 1〜100（libjpeg の quality に概ね対応）。`jpegli_quality_to_distance()` で距離に変換。90 は距離 1.0 相当。 |
+| `distance` | `1.0` | Butteraugli 距離 0〜25。小さいほど高画質。1.0 = 視覚的にロスレス。`quality` と両方書いた場合は `quality` が優先。 |
+| `chroma` | `444` | クロマサブサンプリング: `444`（最高画質・jpegli 既定）/ `440` / `422` / `420`（最小サイズ）。 |
+| `progressive` | `2` | プログレッシブ段階 0〜2。0 = ベースライン（sequential）。 |
+| `adaptive_quantization` | `true` | 適応量子化。通常は有効のまま。 |
+| `keep_exif` | `true` | 元画像の EXIF を JPEG にコピー。 |
+| `keep_icc` | `true` | 元画像の ICC プロファイルをそのまま埋め込む。 |
+| `outdir` | （空） | 出力先フォルダ。空 = 入力と同じフォルダ。環境変数（`%USERPROFILE%` など）展開可。相対パスは exe のフォルダ基準。存在しないフォルダは自動作成。 |
+| `suffix` | `_jpegli` | 出力名に付ける接尾辞。PhotoLab の中間ファイル接尾辞（`temp_suffixes`）は常に除去してから付与。空にすると `元名.jpg`。パス区切り（`\` `/`）やファイル名に使えない文字（`: * ? " < > |`）は指定不可（ini では警告して無視、CLI ではエラー）。 |
+| `temp_suffixes` | `_DxO, _openWith` | PhotoLab の中間ファイルと判定する接尾辞（カンマ・セミコロン・空白区切り、大文字小文字区別なし、長いものから照合）。ここに書いた一覧が既定値を置き換える。例: `temp_suffixes=_DxO, _openWith, _NewSuffix`。 |
+| `overwrite` | `true` | 既存の出力ファイルを上書きする。`false` なら `-1`, `-2` … と連番を付ける（競合時は置換せずリトライ）。 |
+| `delete_temp` | `true` | `temp_suffixes` に一致する中間ファイルを正常エンコード後に削除する。 |
+| `log` | `true` | `%LOCALAPPDATA%\pljpegli\pljpegli.log` に追記（2MB を超えたら `.old` にローテーション）。 |
+| `gui_errors` | `true` | コンソールなしで起動されたとき、エラーをメッセージボックスで表示する。 |
+
+## おすすめ設定の目安
+
+- **画質優先（既定）**: `distance=1.0`, `chroma=444`, `progressive=2`
+- **写真配布用にサイズを抑えたい**: `distance=1.0`（または `quality=90`）, `chroma=420` → 既定より約 13% 小さい
+- **さらに高画質**: `quality=95`, `chroma=444`（または `chroma=420`）
+
+## 圧縮サイズの目安
+
+8.4MP（3543×2362、sRGB）の写真で計測した参考値です（ICC/EXIF なしの条件で比較）。
+
+| エンコーダ / 設定 | サイズ |
+|---|---:|
+| **jpegli** `-d 1.0 --chroma 444`（pljpegli 既定） | 2.49 MB |
+| **jpegli** `-q 90 --chroma 420`（= `-d 1.0` 4:2:0） | 2.16 MB |
+| **jpegli** `-d 2.0 --chroma 420` | 1.37 MB |
+| **jpegli** `-d 0.5 --chroma 444` | 3.82 MB |
+| **jpegli** `-q 95 --chroma 444` | 3.60 MB |
+| **jpegli** `-q 95 --chroma 420` | 3.27 MB |
+| libjpeg-turbo `cjpeg -quality 90 -sample 2x2` (4:2:0) | 2.80 MB |
+| libjpeg-turbo `cjpeg -quality 95 -sample 2x2` (4:2:0) | 4.01 MB |
+| libjpeg-turbo `cjpeg -quality 90 -sample 1x1` (4:4:4) | 3.46 MB |
+
+同程度の主観画質で libjpeg-turbo より 2 割前後小さくなります。8.4MP の 16bit TIFF の処理時間は一般的なデスクトップ CPU で 0.2〜0.3 秒程度です。
+
+## 制限事項・補足
+
+- 保持するメタデータは **ICC プロファイルと EXIF** です。XMP / IPTC はコピーしません（PhotoLab の TIFF に含まれていても出力 JPEG には入りません）。
+- pljpegli は XYB モードには対応していません（通常の YCbCr JPEG のみ）。XYB が必要な場合は本家 `cjpegli.exe --xyb` を直接使ってください（ただし XYB を正しく表示できるデコーダは限られます）。
+- 色変換は行いません。出力 JPEG の色は PhotoLab のエクスポート設定（埋め込まれる ICC）に依存します。
+- JPEG を入力にすると再圧縮になります（非可逆）。PhotoLab からは TIFF または PNG を渡してください。
+- アルファチャンネル付きの PNG/TIFF は、アルファを合成せずに破棄して RGB としてエンコードします。
+- 65KB を超える EXIF（APP1 に収まらないもの）は埋め込まずスキップします。
+- 260 文字を超える長いパスは未対応です（Windows の `longPathAware` 未対応）。
+- libjpeg-turbo は NASM なしでビルドしているため SIMD 無効です。これは `cjpegli.exe` の JPEG **入力デコード**のみに影響し、PNG 入力やエンコード性能には影響しません（`pljpegli.exe` は WIC でデコードします）。
+- Windows x64 のみ対応です（ARM64 は未対応）。
+- jpegli 本体のソースは無改造です。ビルド時に zlib の CMake が `third_party/zlib/zconf.h` を `zconf.h.included` にリネームしますが、これは zlib 側 CMake の標準動作で、`build.ps1` はビルド後に元へ戻します。
+- ログには処理したファイルのフルパスが記録されます（`%LOCALAPPDATA%\pljpegli\pljpegli.log`、ローカル専用）。
