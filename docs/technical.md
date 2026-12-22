@@ -48,7 +48,7 @@
 
 | コンポーネント | ライセンス | `cjpegli.exe` / `djpegli.exe` | `pljpegli.exe` |
 |---|---|---|---|
-| jpegli (`c7d342c2`) | BSD-3-Clause ＋ PATENTS | ✓ | ✓ |
+| jpegli（サブモジュール固定） | BSD-3-Clause ＋ PATENTS | ✓ | ✓ |
 | Highway | Apache-2.0 または BSD-3-Clause | ✓ | ✓ |
 | Little CMS 2 | MIT | ✓ | – |
 | sjpeg | Apache-2.0 | ✓ | – |
@@ -60,10 +60,11 @@
 
 - `pljpegli.exe` は jpegli と highway、および Windows 標準の WIC／システム DLL のみに依存。
 - すべて x64・静的リンク（`/MT`）。`cjpegli.exe` / `djpegli.exe` は `KERNEL32.dll` のみ、`pljpegli.exe` は `KERNEL32` / `ole32` / `SHELL32` / `USER32` のみに依存。
-- ライセンス全文は `dist\licenses\` と `THIRD_PARTY_NOTICES.md` を参照。
+- ライセンス全文は `dist\licenses\`（メイン zip）／`dist-tools\licenses\`（jpegli-tools zip）と `THIRD_PARTY_NOTICES.md` を参照。
+- `cjpegli.exe` / `djpegli.exe` は本家 jpegli の非公式ビルドとして `jpegli-tools-<上流バージョン>-<コミット>-unofficial-windows-x64.zip` に分離して配布する。`pljpegli.exe` のメイン zip には含まれない。
 
 ## サブモジュールとパス除去
 
-- `jpegli\` は google/jpegli を commit `c7d342c2` に固定した git サブモジュール。ソースはリポジトリに含めず、`build.ps1` が必要なサブモジュールだけを `--depth 1` で取得する。
+- `jpegli\` は google/jpegli を固定コミットで参照した git サブモジュール（現在の上流バージョン・コミットは `jpegli-tools` zip の `VERSION.txt` を参照）。ソースはリポジトリに含めず、`build.ps1` が必要なサブモジュールだけを `--depth 1` で取得する。
 - ビルド時は `pljpegli\trim_paths.cmake` を `CMAKE_PROJECT_INCLUDE` で libjpeg-turbo・jpegli・pljpegli の全 CMake 構成に注入し、MSVC の `/d1trimfile:<リポジトリルート>` を適用する。これにより `__FILE__` にビルド環境の絶対パスが残らない。
 - `tests\make_testdata.py` は合成画像・合成 ICC・合成 EXIF（GPS 含む）を生成し、外部の著作物に依存しない。

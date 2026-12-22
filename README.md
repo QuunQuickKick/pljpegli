@@ -13,11 +13,16 @@ Google の [jpegli](https://github.com/google/jpegli) を Windows x64 向けに�
 - PhotoLab 9 の中間ファイル（`元名_DxO.tif`、`元名_openWith.tif`）を自動処理し、`元名_jpegli.jpg` を生成して中間 TIFF を削除
 - 16bit TIFF / PNG を 16bit のまま jpegli に渡す（8bit に丸めない）
 - ICC プロファイルと EXIF（カメラ・レンズ・露出・撮影日時・GPS など）を保持
-- 静的リンクの x64 バイナリ。VC++ ランタイム不要、`cjpegli.exe` / `djpegli.exe` も同梱
+- 静的リンクの x64 バイナリ（VC++ ランタイム不要）。本家ツール `cjpegli.exe` / `djpegli.exe` は非公式ビルドとして別 zip で配布
 
 ## ダウンロード
 
-GitHub の Releases から `pljpegli-<version>-windows-x64.zip` をダウンロードして展開してください。`pljpegli.exe` と `pljpegli.ini` は同じフォルダに置いたまま使います。
+GitHub の Releases から次の 2 つの zip がダウンロードできます。
+
+- **`pljpegli-<version>-windows-x64.zip`** — PhotoLab 連携用のメイン配布物（`pljpegli.exe`、`pljpegli.ini`、ドキュメント、ライセンス）
+- **`jpegli-tools-<jpegli-version>-<commit>-unofficial-windows-x64.zip`** — 本家 `cjpegli.exe` / `djpegli.exe` の**非公式** Windows ビルド（上流のバージョンとコミットはファイル名と `VERSION.txt` に記載）
+
+メイン zip を展開し、`pljpegli.exe` と `pljpegli.ini` を同じフォルダに置いたまま使います。
 
 ## クイックスタート（PhotoLab 9）
 
@@ -52,6 +57,7 @@ GitHub の Releases から `pljpegli-<version>-windows-x64.zip` をダウンロ�
 | [docs/configuration.md](docs/configuration.md) | `pljpegli.ini` の設定項目、おすすめ設定、圧縮サイズの目安、制限事項 |
 | [docs/build.md](docs/build.md) | ビルド・テスト手順、CI/CD、タグリリース運用、バージョン運用 |
 | [docs/technical.md](docs/technical.md) | 処理フロー、安全性設計、依存・リンク構成、サブモジュールとパス除去 |
+| [docs/jpegli-tools.md](docs/jpegli-tools.md) | 別 zip `jpegli-tools` の README（本家ツールの非公式ビルド、上流情報、使い方） |
 | [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) | 依存ライブラリのライセンス一覧 |
 | [LICENSE](LICENSE) | 本プロジェクトのライセンス（BSD-3-Clause） |
 

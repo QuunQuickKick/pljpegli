@@ -47,7 +47,10 @@ python -m venv .venv
    - `JPEGLI_STATIC=ON`（`/MT`、静的実行ファイル）、`JPEGLI_BUNDLE_LIBPNG=ON`、`BUILD_TESTING=OFF`、Doxygen/Man/JNI/Benchmark/DevTools/Fuzzers/OpenEXR は OFF、`JPEGLI_ENABLE_SJPEG=ON`、`JPEGLI_ENABLE_SKCMS=OFF`（lcms2 を使用）。
    - `JPEG_LIBRARY` / `JPEG_INCLUDE_DIR` に 2. の libjpeg-turbo を指定（cjpegli の JPEG 入力対応）。
 4. `pljpegli\` の `pljpegli.exe` を `build\pljpegli` でビルド（jpegli-static.lib と hwy.lib、WIC をリンク）。`-Version` 指定時は `-DPLJPEGLI_VERSION=<ver>` を渡す。
-5. `dist\` に実行ファイル・`pljpegli.ini`・`README.md`・`docs\`・`LICENSE`・`THIRD_PARTY_NOTICES.md`・`licenses\`（jpegli-LICENSE / jpegli-PATENTS と依存ライブラリのライセンス全文、`skcms-LICENSE` を含む 11 ファイル）をまとめる。
+5. 配布用フォルダを 2 つ作成する。
+   - `dist\`（メイン: `pljpegli.exe` 用）— `pljpegli.exe`・`pljpegli.ini`・`README.md`・`docs\`・`LICENSE`・`THIRD_PARTY_NOTICES.md`・`licenses\`（`jpegli-LICENSE` / `jpegli-PATENTS` / `LICENSE.highway` の 3 ファイル）
+   - `dist-tools\`（`jpegli-tools` zip: 本家ツールの非公式ビルド）— `cjpegli.exe`・`djpegli.exe`・`docs\jpegli-tools.md` からコピーした `README.md`・`VERSION.txt`・`LICENSE`・`THIRD_PARTY_NOTICES.md`・`licenses\`（全 11 ファイル）
+   - `VERSION.txt` と `build\jpegli-version.txt`（CI の zip 名用、`<jpegli-version>-<short-commit>` 形式）は、サブモジュールの上流コミット（フルハッシュ・日付）と `jpegli\lib\CMakeLists.txt` のバージョンから生成する。
 
 - 2〜4 の CMake 構成では `pljpegli\trim_paths.cmake` を `CMAKE_PROJECT_INCLUDE` で注入し、MSVC の `/d1trimfile:<リポジトリルート>` を全コンパイルに適用します。これにより `__FILE__` にビルド環境の絶対パスが残りません（リポジトリには特定のユーザー名やパスをハードコードしません）。
 - ビルドログは `build\*.log` に出力されます（Git 管理外）。
@@ -82,7 +85,7 @@ pljpegli\
 ├─ THIRD_PARTY_NOTICES.md       依存ライブラリのライセンス一覧
 ├─ README.md                    入口ドキュメント
 ├─ build.ps1                    ビルドスクリプト
-├─ docs\                        詳細ドキュメント（usage / configuration / build / technical）
+├─ docs\                        詳細ドキュメント（usage / configuration / build / technical / jpegli-tools）
 ├─ jpegli\                      google/jpegli（git サブモジュール、commit 固定）
 ├─ pljpegli\                    pljpegli のソース
 │  ├─ CMakeLists.txt
@@ -93,7 +96,8 @@ pljpegli\
 │  ├─ make_testdata.py          合成テスト画像の生成
 │  ├─ run_tests.py              エンドツーエンドテスト
 │  └─ requirements.txt          テスト用 Python パッケージ
-├─ dist\                        配布用バイナリ（Git 管理外。Releases で配布）
+├─ dist\                        メイン配布物（pljpegli 用、Git 管理外。Releases で配布）
+├─ dist-tools\                  jpegli-tools 配布物（本家ツールの非公式ビルド、Git 管理外）
 ├─ build\ deps\ .venv\          ビルド・テスト生成物（Git 管理外）
 └─ tests\data\ tests\work\      生成テストデータ（Git 管理外）
 ```
@@ -108,9 +112,9 @@ pljpegli\
   2. Python 3.13 のセットアップと `.venv` へのテスト依存インストール
   3. タグビルド時は `v` を除いたバージョンを取得し、`pljpegli\CMakeLists.txt` の `PLJPEGLI_VERSION` と一致するか検証
   4. `.\build.ps1 -Version <ver>`（タグ以外は既定値）でビルド＋テスト
-  5. `dist\*` を `pljpegli-<version>-windows-x64.zip` に圧縮し、artifact として保存
+  5. `dist\*` を `pljpegli-<version>-windows-x64.zip`、`dist-tools\*` を `jpegli-tools-<jpegli-version>-<short-commit>-unofficial-windows-x64.zip` に圧縮し、artifact `release-zips` として保存
 - **release ジョブ（`v*` タグのみ、`ubuntu-latest`、`contents: write`）**
-  - artifact をダウンロードし、`gh release create` で GitHub Release を作成（`--generate-notes`）。タグに `-` が含まれる場合（例: `v0.2.0-beta.1`）は Pre-release として作成
+  - artifact をダウンロードし、`gh release create` で GitHub Release を作成（`--generate-notes`）して 2 つの zip を添付。タグに `-` が含まれる場合（例: `v0.2.0-beta.1`）は Pre-release として作成
 
 ### タグリリース運用
 
@@ -126,9 +130,11 @@ git push origin main
 git push origin v0.1.0
 ```
 
-- タグを push すると CI がビルド・テスト・zip 作成を行い、Releases に `v0.1.0` と `pljpegli-0.1.0-windows-x64.zip` が作成されます。
+- タグを push すると CI がビルド・テスト・zip 作成を行い、Releases に `v0.1.0` と次の 2 つの zip が作成されます。
+  - `pljpegli-0.1.0-windows-x64.zip`（メイン: `pljpegli.exe` / `pljpegli.ini` / `README.md` / `docs\` / `LICENSE` / `THIRD_PARTY_NOTICES.md` / `licenses\` 3 ファイル）
+  - `jpegli-tools-<jpegli-version>-<short-commit>-unofficial-windows-x64.zip`（本家ツールの非公式ビルド: `cjpegli.exe` / `djpegli.exe` / `README.md` / `VERSION.txt` / `LICENSE` / `THIRD_PARTY_NOTICES.md` / `licenses\` 11 ファイル）
 - タグ名と `PLJPEGLI_VERSION` が一致しない場合はビルドジョブが失敗します。
-- zip には `pljpegli.exe` / `cjpegli.exe` / `djpegli.exe` / `pljpegli.ini` / `README.md` / `docs\` / `LICENSE` / `THIRD_PARTY_NOTICES.md` / `licenses\` が入ります。
+- `jpegli-tools` の zip 名は、ビルド時の上流バージョン（`jpegli\lib\CMakeLists.txt`）と上流コミット短縮 8 桁から自動生成されます（実際の値は `build\jpegli-version.txt` と `VERSION.txt` を参照）。
 
 ## バージョン運用
 
@@ -139,3 +145,4 @@ SemVer の `0.y.z`（初期開発）で運用します。
 - `0.2.0` — オプション追加、設定キー追加、出力名や挙動の変更（0.x では破壊的変更も minor 側で吸収）
 - `1.0.0` — CLI オプション・`pljpegli.ini` のキー・出力命名規則が固まり、実運用を経てから
 - ローカルビルドの既定バージョンは `pljpegli\CMakeLists.txt` の `PLJPEGLI_VERSION`。CI ではタグから `-Version` で上書きし、両者の一致を検証します。
+- `jpegli-tools` zip のバージョン表記は pljpegli のバージョンではなく、上流 jpegli のバージョン＋コミット（`<jpegli-version>-<short-commit>`）を使います。上流コミットを更新すると自動で変わります。

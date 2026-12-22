@@ -4,7 +4,8 @@
 <#
 .SYNOPSIS
   Builds jpegli (cjpegli.exe / djpegli.exe) and the pljpegli front-end
-  pljpegli.exe for Windows x64 and packages them into .\dist.
+  pljpegli.exe for Windows x64 and packages them into .\dist (main: pljpegli)
+  and .\dist-tools (upstream jpegli-tools, unofficial build).
 
 .DESCRIPTION
   Requirements:
@@ -16,7 +17,7 @@
   submodule as a static library.
 
 .PARAMETER Clean
-  Remove .\build, .\deps and .\dist before building.
+  Remove .\build, .\deps, .\dist and .\dist-tools before building.
 
 .PARAMETER SkipTests
   Do not run the Python end-to-end tests after packaging.
@@ -39,6 +40,7 @@ $jpegliSrc = Join-Path $root 'jpegli'
 $depsDir = Join-Path $root 'deps'
 $buildDir = Join-Path $root 'build'
 $distDir = Join-Path $root 'dist'
+$distToolsDir = Join-Path $root 'dist-tools'
 
 if ($Version) {
   $Version = $Version.Trim()
@@ -104,8 +106,8 @@ function Invoke-DevStep {
 }
 
 if ($Clean) {
-  Write-Step 'Cleaning build/, deps/ and dist/'
-  foreach ($d in @($buildDir, $depsDir, $distDir)) {
+  Write-Step 'Cleaning build/, deps/, dist/ and dist-tools/'
+  foreach ($d in @($buildDir, $depsDir, $distDir, $distToolsDir)) {
     if (Test-Path $d) { Remove-Item -Recurse -Force $d }
   }
 }
@@ -197,55 +199,119 @@ $versionArg = if ($Version) { "-DPLJPEGLI_VERSION=`"$Version`"" } else { '' }
 Invoke-DevStep 'pljpegli-configure' ("`"$cmake`" -S `"$wrapperSrc`" -B `"$wrapperBuild`" -G Ninja -DCMAKE_MAKE_PROGRAM=`"$ninja`" -DCMAKE_BUILD_TYPE=Release -DJPEGLI_ROOT=`"$jpegliSrcFwd`" -DJPEGLI_BUILD=`"$jpegliBuildFwd`" $versionArg $trimArgs")
 Invoke-DevStep 'pljpegli-build' ("`"$cmake`" --build `"$wrapperBuild`" --parallel")
 
-# --- 5. Package dist/ --------------------------------------------------------
-Write-Step '5/5 Packaging dist/'
-if (Test-Path $distDir) { Remove-Item -Recurse -Force $distDir }
-New-Item -ItemType Directory -Path $distDir | Out-Null
-New-Item -ItemType Directory -Path (Join-Path $distDir 'licenses') | Out-Null
+# --- 5. Package dist/ (main) and dist-tools/ (upstream tools) ----------------
+Write-Step '5/5 Packaging dist/ and dist-tools/'
 
-$files = @(
-  @((Join-Path $jpegliBuild 'tools\cjpegli.exe'), 'cjpegli.exe'),
-  @((Join-Path $jpegliBuild 'tools\djpegli.exe'), 'djpegli.exe'),
-  @((Join-Path $buildDir 'pljpegli\pljpegli.exe'), 'pljpegli.exe'),
-  @((Join-Path $root 'pljpegli\pljpegli.ini'), 'pljpegli.ini')
-)
-foreach ($f in $files) {
-  if (-not (Test-Path $f[0])) { Fail "Missing build artifact: $($f[0])" }
-  Copy-Item $f[0] (Join-Path $distDir $f[1]) -Force
+# Upstream jpegli information for the jpegli-tools zip.
+$jpegliCommit = (& git -C $jpegliSrc rev-parse HEAD 2>$null | Select-Object -First 1)
+$jpegliShort = (& git -C $jpegliSrc rev-parse --short=8 HEAD 2>$null | Select-Object -First 1)
+$jpegliDate = (& git -C $jpegliSrc show -s --format=%cs HEAD 2>$null | Select-Object -First 1)
+if (-not $jpegliCommit) { $jpegliCommit = 'unknown' }
+if (-not $jpegliShort) { $jpegliShort = 'unknown' }
+if (-not $jpegliDate) { $jpegliDate = 'unknown' }
+$jpegliCmake = Get-Content (Join-Path $jpegliSrc 'lib\CMakeLists.txt') -Raw
+if ($jpegliCmake -match 'set\(JPEGLI_MAJOR_VERSION\s+(\d+)\)') { $vMajor = $Matches[1] } else { $vMajor = '0' }
+if ($jpegliCmake -match 'set\(JPEGLI_MINOR_VERSION\s+(\d+)\)') { $vMinor = $Matches[1] } else { $vMinor = '0' }
+if ($jpegliCmake -match 'set\(JPEGLI_PATCH_VERSION\s+(\d+)\)') { $vPatch = $Matches[1] } else { $vPatch = '0' }
+$jpegliVersion = "$vMajor.$vMinor.$vPatch"
+
+$pljpegliCmake = Get-Content (Join-Path $root 'pljpegli\CMakeLists.txt') -Raw
+if ($Version) {
+  $pljpegliVersion = $Version
+} elseif ($pljpegliCmake -match 'set\(PLJPEGLI_VERSION\s+"([^"]+)"') {
+  $pljpegliVersion = $Matches[1]
+} else {
+  $pljpegliVersion = 'unknown'
 }
-$readme = Join-Path $root 'README.md'
-if (Test-Path $readme) { Copy-Item $readme (Join-Path $distDir 'README.md') -Force }
-foreach ($doc in @('LICENSE', 'THIRD_PARTY_NOTICES.md')) {
-  $p = Join-Path $root $doc
-  if (Test-Path $p) { Copy-Item $p (Join-Path $distDir $doc) -Force }
+
+$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+[System.IO.File]::WriteAllText((Join-Path $buildDir 'jpegli-version.txt'), "$jpegliVersion-$jpegliShort", $utf8NoBom)
+
+function Copy-RequiredFile {
+  param([string]$Source, [string]$DestDir, [string]$Name)
+  if (-not (Test-Path $Source)) { Fail "Missing file: $Source" }
+  Copy-Item $Source (Join-Path $DestDir $Name) -Force
 }
+
+foreach ($d in @($distDir, $distToolsDir)) {
+  if (Test-Path $d) { Remove-Item -Recurse -Force $d }
+  New-Item -ItemType Directory -Path $d | Out-Null
+  New-Item -ItemType Directory -Path (Join-Path $d 'licenses') | Out-Null
+}
+
 $docsSrc = Join-Path $root 'docs'
-if (Test-Path $docsSrc) {
-  Copy-Item $docsSrc (Join-Path $distDir 'docs') -Recurse -Force
+if (-not (Test-Path $docsSrc)) { Fail "Missing docs directory: $docsSrc" }
+
+# --- Main zip: pljpegli only ---
+Copy-RequiredFile (Join-Path $buildDir 'pljpegli\pljpegli.exe') $distDir 'pljpegli.exe'
+Copy-RequiredFile (Join-Path $root 'pljpegli\pljpegli.ini') $distDir 'pljpegli.ini'
+Copy-RequiredFile (Join-Path $root 'README.md') $distDir 'README.md'
+Copy-RequiredFile (Join-Path $root 'LICENSE') $distDir 'LICENSE'
+Copy-RequiredFile (Join-Path $root 'THIRD_PARTY_NOTICES.md') $distDir 'THIRD_PARTY_NOTICES.md'
+Copy-Item $docsSrc (Join-Path $distDir 'docs') -Recurse -Force
+
+# pljpegli.exe links only jpegli + Highway.
+$mainLicenses = @(
+  @((Join-Path $jpegliSrc 'LICENSE'), 'jpegli-LICENSE'),
+  @((Join-Path $jpegliSrc 'PATENTS'), 'jpegli-PATENTS'),
+  @((Join-Path $jpegliSrc 'third_party\highway\LICENSE'), 'LICENSE.highway')
+)
+foreach ($l in $mainLicenses) {
+  Copy-RequiredFile $l[0] (Join-Path $distDir 'licenses') $l[1]
 }
 
-# License files copied by the jpegli CMake build + submodule licenses.
-Get-ChildItem $jpegliBuild -Filter 'LICENSE*' -File -ErrorAction SilentlyContinue | ForEach-Object {
-  $name = if ($_.Name -eq 'LICENSE.jpeg-xl') { 'jpegli-LICENSE' } else { $_.Name }
-  Copy-Item $_.FullName (Join-Path $distDir ('licenses\' + $name)) -Force
-}
-$extraLicenses = @(
+# --- jpegli-tools zip: upstream cjpegli/djpegli (unofficial build) ---
+Copy-RequiredFile (Join-Path $jpegliBuild 'tools\cjpegli.exe') $distToolsDir 'cjpegli.exe'
+Copy-RequiredFile (Join-Path $jpegliBuild 'tools\djpegli.exe') $distToolsDir 'djpegli.exe'
+Copy-RequiredFile (Join-Path $docsSrc 'jpegli-tools.md') $distToolsDir 'README.md'
+Copy-RequiredFile (Join-Path $root 'LICENSE') $distToolsDir 'LICENSE'
+Copy-RequiredFile (Join-Path $root 'THIRD_PARTY_NOTICES.md') $distToolsDir 'THIRD_PARTY_NOTICES.md'
+
+$versionText = @"
+jpegli-tools (unofficial Windows x64 build)
+
+Upstream project : google/jpegli
+Upstream version : $jpegliVersion
+Upstream commit  : $jpegliCommit
+Upstream date    : $jpegliDate
+Source           : https://github.com/google/jpegli/tree/$jpegliCommit
+Built with       : pljpegli $pljpegliVersion build.ps1 (unmodified upstream source)
+
+This is an UNOFFICIAL build and is not affiliated with, sponsored by, or
+endorsed by Google LLC. "jpegli" is the name of Google's upstream project.
+License texts are in the licenses\ directory; see THIRD_PARTY_NOTICES.md.
+"@
+[System.IO.File]::WriteAllText((Join-Path $distToolsDir 'VERSION.txt'), ($versionText -replace "`r`n", "`n") + "`n", $utf8NoBom)
+
+$toolLicenses = @(
+  @((Join-Path $jpegliSrc 'LICENSE'), 'jpegli-LICENSE'),
   @((Join-Path $jpegliSrc 'PATENTS'), 'jpegli-PATENTS'),
+  @((Join-Path $jpegliSrc 'third_party\highway\LICENSE'), 'LICENSE.highway'),
+  @((Join-Path $jpegliSrc 'third_party\lcms\LICENSE'), 'LICENSE.lcms'),
+  @((Join-Path $jpegliSrc 'third_party\sjpeg\COPYING'), 'LICENSE.sjpeg'),
+  @((Join-Path $jpegliSrc 'third_party\libpng\LICENSE'), 'libpng-LICENSE'),
+  @((Join-Path $jpegliSrc 'third_party\zlib\LICENSE'), 'zlib-LICENSE'),
   @((Join-Path $jpegliSrc 'third_party\libjpeg-turbo\LICENSE.md'), 'libjpeg-turbo-LICENSE.md'),
   @((Join-Path $jpegliSrc 'third_party\libjpeg-turbo\README.ijg'), 'libjpeg-turbo-README.ijg'),
-  @((Join-Path $jpegliSrc 'third_party\zlib\LICENSE'), 'zlib-LICENSE'),
-  @((Join-Path $jpegliSrc 'third_party\libpng\LICENSE'), 'libpng-LICENSE'),
+  @((Join-Path $jpegliSrc 'third_party\apngdis\LICENSE'), 'LICENSE.apngdis'),
   @((Join-Path $jpegliSrc 'third_party\skcms\LICENSE'), 'skcms-LICENSE')
 )
-foreach ($l in $extraLicenses) {
-  if (Test-Path $l[0]) { Copy-Item $l[0] (Join-Path $distDir ('licenses\' + $l[1])) -Force }
+foreach ($l in $toolLicenses) {
+  Copy-RequiredFile $l[0] (Join-Path $distToolsDir 'licenses') $l[1]
 }
 
 Write-Host ''
+Write-Host '  dist\ (main: pljpegli)'
 Get-ChildItem $distDir -File | Sort-Object Name | ForEach-Object {
-  Write-Host ("  {0,-16} {1,12:N0} bytes" -f $_.Name, $_.Length)
+  Write-Host ("    {0,-24} {1,12:N0} bytes" -f $_.Name, $_.Length)
 }
-Write-Host ("  licenses/        {0} files" -f (Get-ChildItem (Join-Path $distDir 'licenses')).Count)
+Write-Host ("    licenses/                {0} files" -f (Get-ChildItem (Join-Path $distDir 'licenses')).Count)
+Write-Host '  dist-tools\ (jpegli-tools, unofficial)'
+Get-ChildItem $distToolsDir -File | Sort-Object Name | ForEach-Object {
+  Write-Host ("    {0,-24} {1,12:N0} bytes" -f $_.Name, $_.Length)
+}
+Write-Host ("    licenses/                {0} files" -f (Get-ChildItem (Join-Path $distToolsDir 'licenses')).Count)
+Write-Host ("  jpegli-tools version string: {0}-{1} (unofficial)" -f $jpegliVersion, $jpegliShort)
 
 # --- Optional tests ----------------------------------------------------------
 if (-not $SkipTests) {

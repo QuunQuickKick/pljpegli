@@ -2,8 +2,15 @@
 
 `pljpegli.exe`, `cjpegli.exe` and `djpegli.exe` built by this project are
 statically linked against the open-source components listed below. Their
-license texts are bundled with binary distributions in `dist/licenses/` and
-are also present in the corresponding source directories / submodules.
+license texts are bundled with the binary distributions and are also present
+in the corresponding source directories / submodules.
+
+- `pljpegli.exe` is distributed in `pljpegli-<version>-windows-x64.zip`
+  together with the license files in `dist/licenses/` (jpegli + Highway only).
+- `cjpegli.exe` and `djpegli.exe` are distributed in the separate, unofficial
+  `jpegli-tools-<jpegli-version>-<commit>-unofficial-windows-x64.zip` together
+  with all license files in `dist-tools/licenses/` and a `VERSION.txt` that
+  records the upstream jpegli version and commit.
 
 ## Components linked into the binaries
 
@@ -44,7 +51,20 @@ They are not linked into or distributed with the executables:
 - imagecodecs — BSD-3-Clause (its wheels bundle additional codecs under their
   own permissive licenses)
 
-## License files bundled in `dist/licenses/`
+## License files bundled with the binaries
+
+### Main zip (`pljpegli-<version>-windows-x64.zip`, for `pljpegli.exe`)
+
+Only jpegli and Highway are linked into `pljpegli.exe`, so `dist/licenses/`
+contains:
+
+- `jpegli-LICENSE` — BSD-3-Clause license of jpegli
+- `jpegli-PATENTS` — additional patent grant from the jpegli project
+- `LICENSE.highway` — Apache-2.0, BSD-3-Clause and CC0-1.0 texts for Highway
+
+### jpegli-tools zip (`jpegli-tools-<jpegli-version>-<commit>-unofficial-windows-x64.zip`, for `cjpegli.exe` / `djpegli.exe`)
+
+`dist-tools/licenses/` contains all 11 files:
 
 - `jpegli-LICENSE` — BSD-3-Clause license of jpegli
 - `jpegli-PATENTS` — additional patent grant from the jpegli project
@@ -56,6 +76,8 @@ They are not linked into or distributed with the executables:
 - `libjpeg-turbo-LICENSE.md`, `libjpeg-turbo-README.ijg` — libjpeg-turbo licenses (BSD-3-Clause, IJG, zlib)
 - `LICENSE.apngdis` — zlib License of APNG Disassembler
 - `skcms-LICENSE` — BSD-3-Clause license of skcms (not linked in this build)
+
+Both zips also include `LICENSE` and this `THIRD_PARTY_NOTICES.md`.
 
 ## Notes
 

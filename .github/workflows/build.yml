@@ -68,21 +68,27 @@ jobs:
             .\build.ps1
           }
 
-      - name: Package release zip
+      - name: Package release zips
         id: package
         shell: pwsh
         env:
           ASSET_VERSION: ${{ steps.version.outputs.asset_version }}
         run: |
-          $zip = "pljpegli-$env:ASSET_VERSION-windows-x64.zip"
-          Compress-Archive -Path dist\* -DestinationPath $zip -Force
-          "zip_name=$zip" >> $env:GITHUB_OUTPUT
+          $mainZip = "pljpegli-$env:ASSET_VERSION-windows-x64.zip"
+          Compress-Archive -Path dist\* -DestinationPath $mainZip -Force
+          $upstream = (Get-Content 'build\jpegli-version.txt' -Raw).Trim()
+          $toolsZip = "jpegli-tools-$upstream-unofficial-windows-x64.zip"
+          Compress-Archive -Path dist-tools\* -DestinationPath $toolsZip -Force
+          "main_zip=$mainZip" >> $env:GITHUB_OUTPUT
+          "tools_zip=$toolsZip" >> $env:GITHUB_OUTPUT
 
-      - name: Upload artifact
+      - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: pljpegli-windows-x64
-          path: ${{ steps.package.outputs.zip_name }}
+          name: release-zips
+          path: |
+            ${{ steps.package.outputs.main_zip }}
+            ${{ steps.package.outputs.tools_zip }}
           if-no-files-found: error
 
   release:
@@ -92,10 +98,10 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Download artifact
+      - name: Download artifacts
         uses: actions/download-artifact@v4
         with:
-          name: pljpegli-windows-x64
+          name: release-zips
 
       - name: Create GitHub Release
         env:
@@ -105,7 +111,7 @@ jobs:
         run: |
           prerelease=()
           case "$TAG" in *-*) prerelease+=(--prerelease) ;; esac
-          gh release create "$TAG" pljpegli-*-windows-x64.zip \
+          gh release create "$TAG" pljpegli-*-windows-x64.zip jpegli-tools-*-unofficial-windows-x64.zip \
             --title "pljpegli $TAG" \
             --generate-notes \
             --verify-tag \

@@ -2,6 +2,7 @@
 /build/
 /deps/
 /dist/
+/dist-tools/
 *.obj
 *.pdb
 *.ilk

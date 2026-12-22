@@ -104,13 +104,17 @@ temp_suffixes=_DxO, _openWith, _NewSuffix
 - `temp_suffixes` に一致するファイルは中間ファイルとして扱われ、出力名から接尾辞が除かれ、`delete_temp=true` なら正常エンコード後に削除されます。
 - コマンドラインから追加する場合は `--temp-suffix _NewSuffix` を使います（ini の一覧に追記されます。複数回指定可）。
 
-## 本家ツールの使い方
+## 本家ツール（別配布 `jpegli-tools`）の使い方
+
+`cjpegli.exe` / `djpegli.exe` はメイン zip には含まれず、`jpegli-tools-<上流バージョン>-<コミット>-unofficial-windows-x64.zip` に同梱されています（非公式ビルド）。展開したフォルダで実行してください。
 
 ```powershell
-.\dist\cjpegli.exe input.png output.jpg -q 90 --chroma_subsampling 420
-.\dist\cjpegli.exe input.jpg output.jpg -d 1.0 --chroma_subsampling 444
-.\dist\djpegli.exe input.jpg output.png --bitdepth=16
+.\cjpegli.exe input.png output.jpg -q 90 --chroma_subsampling 420
+.\cjpegli.exe input.jpg output.jpg -d 1.0 --chroma_subsampling 444
+.\djpegli.exe input.jpg output.png --bitdepth=16
 ```
+
+上流のバージョン・コミット・日付は tools zip 内の `VERSION.txt`、使い方とライセンスは tools zip 内の `README.md` を参照してください。
 
 ## トラブルシューティング
 
