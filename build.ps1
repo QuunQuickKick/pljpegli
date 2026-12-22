@@ -182,6 +182,10 @@ $cfg = @(
   '-DJPEGLI_ENABLE_OPENEXR=OFF',
   '-DJPEGLI_ENABLE_SJPEG=ON',
   '-DJPEGLI_ENABLE_SKCMS=OFF',
+  # Use libpng's prebuilt pnglibconf.h even when awk is installed on the
+  # builder (jpegli's bundled libpng AWK generation path does not pass the
+  # real zlib include directory and fails on some CMake/MSVC combinations).
+  '-DAWK=FALSE',
   "-DJPEG_LIBRARY=`"$jpegLib`"",
   "-DJPEG_LIBRARY_RELEASE=`"$jpegLib`"",
   "-DJPEG_INCLUDE_DIR=`"$jpegInc`"",

@@ -44,7 +44,7 @@ python -m venv .venv
 1. ルートの `jpegli` サブモジュール（未初期化なら）と、その中で必要なサブモジュール（highway / lcms / skcms / libpng / zlib / libjpeg-turbo / sjpeg）を `--depth 1` で初期化（testdata と googletest は未使用のため省略）。
 2. libjpeg-turbo を静的ライブラリとして `deps\libjpeg-turbo` にビルド（`/MT`、`WITH_SIMD=OFF`、`ENABLE_SHARED=OFF`）。
 3. jpegli を `build\jpegli` で CMake + Ninja 構成し、`cjpegli` / `djpegli` をビルド。
-   - `JPEGLI_STATIC=ON`（`/MT`、静的実行ファイル）、`JPEGLI_BUNDLE_LIBPNG=ON`、`BUILD_TESTING=OFF`、Doxygen/Man/JNI/Benchmark/DevTools/Fuzzers/OpenEXR は OFF、`JPEGLI_ENABLE_SJPEG=ON`、`JPEGLI_ENABLE_SKCMS=OFF`（lcms2 を使用）。
+   - `JPEGLI_STATIC=ON`（`/MT`、静的実行ファイル）、`JPEGLI_BUNDLE_LIBPNG=ON`、`BUILD_TESTING=OFF`、Doxygen/Man/JNI/Benchmark/DevTools/Fuzzers/OpenEXR は OFF、`JPEGLI_ENABLE_SJPEG=ON`、`JPEGLI_ENABLE_SKCMS=OFF`（lcms2 を使用）、`AWK=FALSE`（libpng は同梱の prebuilt `pnglibconf.h` を使用）。
    - `JPEG_LIBRARY` / `JPEG_INCLUDE_DIR` に 2. の libjpeg-turbo を指定（cjpegli の JPEG 入力対応）。
 4. `pljpegli\` の `pljpegli.exe` を `build\pljpegli` でビルド（jpegli-static.lib と hwy.lib、WIC をリンク）。`-Version` 指定時は `-DPLJPEGLI_VERSION=<ver>` を渡す。
 5. 配布用フォルダを 2 つ作成する。
