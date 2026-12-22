@@ -1,13 +1,22 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Copyright (c) 2026 QQK
+//
 // Shared helpers for pljpegli (PhotoLab + jpegli wrapper).
 #pragma once
 
 #include <windows.h>
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
 
 namespace pl {
+
+// Maximum ICC profile size that fits into 255 JPEG APP2 ICC_PROFILE markers
+// (jpegli's marker payload limit is 65533 bytes including the 12-byte
+// signature and 2-byte sequence number).
+constexpr size_t kMaxIccBytes = 255u * (65533u - 12u - 2u);
 
 struct DecodedImage {
   uint32_t width = 0;
@@ -40,5 +49,9 @@ bool EndsWithNoCase(const std::wstring& s, const std::wstring& suffix);
 bool ParseBool(const std::wstring& s, bool* out);
 bool ReadWholeFile(const std::wstring& path, std::vector<uint8_t>* data,
                    size_t max_size);
+// Reads at most `max_size` bytes from the beginning of the file. Useful for
+// scanning JPEG/PNG headers without loading multi-hundred-megabyte files.
+bool ReadFilePrefix(const std::wstring& path, size_t max_size,
+                    std::vector<uint8_t>* data);
 
 }  // namespace pl

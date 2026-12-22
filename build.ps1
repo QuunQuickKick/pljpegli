@@ -1,4 +1,6 @@
 #requires -Version 5.1
+# SPDX-License-Identifier: BSD-3-Clause
+# Copyright (c) 2026 QQK
 <#
 .SYNOPSIS
   Builds jpegli (cjpegli.exe / djpegli.exe) and the pljpegli front-end
@@ -62,16 +64,20 @@ Write-Host "Ninja         : $ninja"
 
 function Invoke-DevStep {
   param([string]$Name, [string]$CommandLine)
-  $bat = Join-Path $env:TEMP 'jpegli_build_step.bat'
+  $bat = Join-Path $env:TEMP ("jpegli_build_step_" + [guid]::NewGuid().ToString('N') + ".bat")
   $log = Join-Path $buildDir "$Name.log"
   if (-not (Test-Path $buildDir)) { New-Item -ItemType Directory -Path $buildDir | Out-Null }
   $content = "@echo off`r`ncall `"$vsDevCmd`" -arch=x64 -host_arch=x64 -no_logo >nul 2>&1`r`nif errorlevel 1 exit /b 1`r`n$CommandLine`r`n"
   Set-Content -Path $bat -Value $content -Encoding OEM
   $prev = $ErrorActionPreference
   $ErrorActionPreference = 'Continue'
-  & cmd.exe /d /c "`"$bat`"" *> $log
-  $code = $LASTEXITCODE
-  $ErrorActionPreference = $prev
+  try {
+    & cmd.exe /d /c "`"$bat`"" *> $log
+    $code = $LASTEXITCODE
+  } finally {
+    $ErrorActionPreference = $prev
+    Remove-Item -Force -ErrorAction SilentlyContinue $bat
+  }
   if ($code -ne 0) {
     Write-Host "--- last lines of $log ---" -ForegroundColor Yellow
     Get-Content $log -Tail 30 | ForEach-Object { Write-Host $_ }
@@ -156,6 +162,7 @@ $cfg = @(
   '-DJPEGLI_ENABLE_FUZZERS=OFF',
   '-DJPEGLI_ENABLE_OPENEXR=OFF',
   '-DJPEGLI_ENABLE_SJPEG=ON',
+  '-DJPEGLI_ENABLE_SKCMS=OFF',
   "-DJPEG_LIBRARY=`"$jpegLib`"",
   "-DJPEG_LIBRARY_RELEASE=`"$jpegLib`"",
   "-DJPEG_INCLUDE_DIR=`"$jpegInc`"",
@@ -205,7 +212,8 @@ $extraLicenses = @(
   @((Join-Path $jpegliSrc 'third_party\libjpeg-turbo\LICENSE.md'), 'libjpeg-turbo-LICENSE.md'),
   @((Join-Path $jpegliSrc 'third_party\libjpeg-turbo\README.ijg'), 'libjpeg-turbo-README.ijg'),
   @((Join-Path $jpegliSrc 'third_party\zlib\LICENSE'), 'zlib-LICENSE'),
-  @((Join-Path $jpegliSrc 'third_party\libpng\LICENSE'), 'libpng-LICENSE')
+  @((Join-Path $jpegliSrc 'third_party\libpng\LICENSE'), 'libpng-LICENSE'),
+  @((Join-Path $jpegliSrc 'third_party\skcms\LICENSE'), 'skcms-LICENSE')
 )
 foreach ($l in $extraLicenses) {
   if (Test-Path $l[0]) { Copy-Item $l[0] (Join-Path $distDir ('licenses\' + $l[1])) -Force }

@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# Copyright (c) 2026 QQK
+#
 # Injected via CMAKE_PROJECT_INCLUDE into every CMake project of the build
 # (libjpeg-turbo, jpegli, pljpegli) so that MSVC does not embed the builder's
 # absolute source paths in __FILE__ strings inside the binaries.

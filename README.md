@@ -14,7 +14,7 @@ Google の [jpegli](https://github.com/google/jpegli)（libjpeg より高圧縮�
 | `cjpegli.exe` | 本家 jpegli エンコーダ。入力: PPM/PNM/PFM/PAM/PGX/**PNG/APNG/JPEG**。 |
 | `djpegli.exe` | 本家 jpegli デコーダ。出力: PNG/PPM/PFM/PGX/JPEG（`--bitdepth=16` で 16bit 出力も可）。 |
 | `pljpegli.ini` | `pljpegli.exe` の設定ファイル（exe と同じフォルダに置いて使用）。 |
-| `licenses\` | jpegli（`jpegli-LICENSE` / `jpegli-PATENTS`）と依存ライブラリのライセンス全文。 |
+| `licenses\` | jpegli（`jpegli-LICENSE` / `jpegli-PATENTS`）と依存ライブラリのライセンス全文（`skcms-LICENSE` を含む 11 ファイル）。 |
 | `README.md` / `LICENSE` / `THIRD_PARTY_NOTICES.md` | このファイル、本プロジェクトの BSD-3-Clause ライセンス、依存ライブラリのライセンス一覧。 |
 
 - すべて x64・静的リンク（`/MT`）。`cjpegli.exe` / `djpegli.exe` は `KERNEL32.dll` のみ、`pljpegli.exe` は Windows 標準のシステム DLL（`KERNEL32` / `ole32` / `SHELL32` / `USER32`）のみに依存し、**VC++ ランタイムのインストールは不要**です。
@@ -61,7 +61,10 @@ Google の [jpegli](https://github.com/google/jpegli)（libjpeg より高圧縮�
 - 中間ファイルは元画像の隣に作られるため、書き込み権限のあるフォルダで使用してください。
 - 出力ファイル名を `元名.jpg` にしたい場合は `pljpegli.ini` の `suffix=` を空にしてください（既存の同名ファイルを上書きする可能性があるので注意）。
 - 中間ファイルを残したい場合は `delete_temp=false` にしてください。
+- **`delete_temp=true`（既定）は `temp_suffixes` に一致するファイルを削除します。** 通常の写真ファイルでも、名前が `_DxO` / `_openWith`、または ini や `--temp-suffix` で追加した接尾辞で終わっていると中間ファイルとみなされ、エンコード成功後に削除されます。心当たりがある場合は `delete_temp=false` または `--keep-temp` を使用してください。
 - 出力先を分けたい場合は `outdir=D:\Export\JPEG` のように指定してください。
+- ログ `%LOCALAPPDATA%\pljpegli\pljpegli.log` には処理したファイルのフルパスが記録されます（ローカル専用）。
+- アルファチャンネル付きの PNG/TIFF は、アルファを合成せずに破棄して RGB としてエンコードします。
 - エラー時、PhotoLab から起動された場合（コンソールなし）はメッセージボックスを表示し、`%LOCALAPPDATA%\pljpegli\pljpegli.log` に記録します。
 - このツールは PhotoLab 本体・設定・カタログには一切書き込みません。PhotoLab への登録は上記ダイアログの「参照」で exe を選ぶだけです。
 
@@ -79,7 +82,7 @@ Google の [jpegli](https://github.com/google/jpegli)（libjpeg より高圧縮�
 | `keep_exif` | `true` | 元画像の EXIF を JPEG にコピー。 |
 | `keep_icc` | `true` | 元画像の ICC プロファイルをそのまま埋め込む。 |
 | `outdir` | （空） | 出力先フォルダ。空 = 入力と同じフォルダ。環境変数（`%USERPROFILE%` など）展開可。相対パスは exe のフォルダ基準。存在しないフォルダは自動作成。 |
-| `suffix` | `_jpegli` | 出力名に付ける接尾辞。PhotoLab の中間ファイル接尾辞（`temp_suffixes`）は常に除去してから付与。空にすると `元名.jpg`。 |
+| `suffix` | `_jpegli` | 出力名に付ける接尾辞。PhotoLab の中間ファイル接尾辞（`temp_suffixes`）は常に除去してから付与。空にすると `元名.jpg`。パス区切り（`\` `/`）やファイル名に使えない文字（`: * ? " < > |`）は指定不可（ini では警告して無視、CLI ではエラー）。 |
 | `temp_suffixes` | `_DxO, _openWith` | PhotoLab の中間ファイルと判定する接尾辞（カンマ・セミコロン・空白区切り、大文字小文字区別なし、長いものから照合）。ここに書いた一覧が既定値を置き換える。例: `temp_suffixes=_DxO, _openWith, _NewSuffix`。 |
 | `overwrite` | `true` | 既存の出力ファイルを上書きする。`false` なら `-1`, `-2` … と連番を付ける。 |
 | `delete_temp` | `true` | `temp_suffixes` に一致する中間ファイルを正常エンコード後に削除する。 |
@@ -194,7 +197,7 @@ python -m venv .venv
    - `JPEGLI_STATIC=ON`（`/MT`、静的実行ファイル）、`JPEGLI_BUNDLE_LIBPNG=ON`、`BUILD_TESTING=OFF`、Doxygen/Man/JNI/Benchmark/DevTools/Fuzzers/OpenEXR は OFF、`JPEGLI_ENABLE_SJPEG=ON`。
    - `JPEG_LIBRARY` / `JPEG_INCLUDE_DIR` に 2. の libjpeg-turbo を指定（cjpegli の JPEG 入力対応）。
 4. `pljpegli\` の `pljpegli.exe` を `build\pljpegli` でビルド（jpegli-static.lib と hwy.lib、WIC をリンク）。
-5. `dist\` に実行ファイル・`pljpegli.ini`・`README.md`・`LICENSE`・`THIRD_PARTY_NOTICES.md`・`licenses\`（jpegli-LICENSE / jpegli-PATENTS と依存ライブラリのライセンス全文）をまとめる。
+5. `dist\` に実行ファイル・`pljpegli.ini`・`README.md`・`LICENSE`・`THIRD_PARTY_NOTICES.md`・`licenses\`（jpegli-LICENSE / jpegli-PATENTS と依存ライブラリのライセンス全文、`skcms-LICENSE` を含む 11 ファイル）をまとめる。
 
 - 2〜4 の CMake 構成では `pljpegli\trim_paths.cmake` を `CMAKE_PROJECT_INCLUDE` で注入し、MSVC の `/d1trimfile:<リポジトリルート>` を全コンパイルに適用します。これにより `__FILE__` にビルド環境の絶対パスが残りません（リポジトリには特定のユーザー名やパスをハードコードしません）。
 - ビルドログは `build\*.log` に出力されます（Git 管理外）。
@@ -210,14 +213,14 @@ python -m venv .venv
 # ローカルの JPEG 写真を画素ソースに使いたい場合（任意）
 .\.venv\Scripts\python.exe tests\make_testdata.py --samples C:\path\to\photos
 
-# テスト実行（151 項目）
+# テスト実行（173 項目）
 .\.venv\Scripts\python.exe tests\run_tests.py
 ```
 
-- `tests\make_testdata.py` は合成画像（1800×1200、sRGB ICC、EXIF、合成の広色域 ICC プロファイル「Test Wide Gamut RGB」）を生成します。DxO のサンプル写真など外部の素材には依存しません。
+- `tests\make_testdata.py` は合成画像（1800×1200、sRGB ICC、GPS を含む EXIF、合成の広色域 ICC プロファイル「Test Wide Gamut RGB」）を生成します。DxO のサンプル写真など外部の素材には依存しません。
 - 生成される `tests\data\` と `tests\work\` は Git 管理外です（`.gitignore` 済み）。
 
-テスト内容: 16bit/8bit TIFF（無圧縮・LZW・Deflate/ZIP・PackBits）、16bit/8bit PNG、RGBA PNG、JPEG、グレースケール 16bit、合成ワイドガマット ICC、ICC/EXIF 保持、EXIF の各値、`_DxO` / `_openWith` / 任意接尾辞（ini の `temp_suffixes`・CLI の `--temp-suffix`）の命名・削除・`--keep-temp`、上書き/連番、各オプション、ini 読み込みと CLI 上書き、複数ファイル、エラー処理、Unicode パス、16bit 精度が 8bit より優れること、ログ出力。
+テスト内容: 16bit/8bit TIFF（無圧縮・LZW・Deflate/ZIP・PackBits）、16bit/8bit PNG、RGBA PNG、JPEG、グレースケール 16bit、合成ワイドガマット ICC、ICC/EXIF 保持（GPS 含む）、EXIF の各値、`_DxO` / `_openWith` / 任意接尾辞（ini の `temp_suffixes`・CLI の `--temp-suffix`）の命名・削除・`--keep-temp`、上書き/連番、`--no-overwrite`、パス別名での自己上書き防止、不正な `suffix` の拒否、壊れた EXIF ポインタ・巨大 eXIf を持つ画像の耐性、各オプション、ini 読み込みと CLI 上書き、複数ファイル、エラー処理、Unicode パス、16bit 精度が 8bit より優れること、ログ出力。
 
 ### ディレクトリ構成
 
@@ -264,6 +267,9 @@ pljpegli\
 
 ## ライセンス
 
-- 本プロジェクトのコード（`pljpegli\`、`build.ps1`、`tests\` など）は **BSD-3-Clause** ライセンスです。全文は [`LICENSE`](LICENSE) を参照してください。
-- jpegli は BSD-3-Clause ライセンスです（Copyright (c) the JPEG XL Project Authors）。jpegli のソースは無改造のサブモジュールとして同梱しています。
+- 本プロジェクトのコード（`pljpegli\`、`build.ps1`、`tests\` など）は **BSD-3-Clause** ライセンスです（Copyright (c) 2026 QQK）。全文は [`LICENSE`](LICENSE) を参照してください。
+- jpegli は BSD-3-Clause ライセンスです（Copyright (c) the JPEG XL Project Authors、追加の特許許諾 `PATENTS` を含む）。jpegli のソースは無改造のサブモジュールとして同梱しています。
 - 依存ライブラリ（highway, lcms2, sjpeg, libpng, zlib, libjpeg-turbo, apngdis）のライセンスと著作権表示は [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) および `dist\licenses\` を参照してください。バイナリを再配布する場合は `licenses\` を同梱してください。
+- 本ソフトウェアは Independent JPEG Group の成果物の一部に基づいています（"This software is based in part on the work of the Independent JPEG Group."）。
+- 実行ファイルは MSVC でビルドし、Microsoft C/C++ ランタイムを静的リンクしています（Visual Studio ライセンスの範囲内）。
+- テスト用の Python パッケージ（Pillow, numpy, tifffile, imagecodecs）はテスト専用で、バイナリには含まれません。

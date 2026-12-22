@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# Copyright (c) 2026 QQK
 """Generate test images for the pljpegli test-suite.
 
 Run with the project venv:
@@ -159,9 +161,10 @@ def inject_exif_into_tiff(path, exif_bytes):
     B = (len(data) + 3) & ~3  # where the relocated EXIF blob will live
     visited = set()
     exif_ifd_value = None
+    gps_ifd_value = None
 
     def relocate(off):
-        nonlocal exif_ifd_value
+        nonlocal exif_ifd_value, gps_ifd_value
         if off == 0 or off in visited:
             return
         visited.add(off)
@@ -175,6 +178,8 @@ def inject_exif_into_tiff(path, exif_bytes):
                 struct.pack_into(ebo + "I", exif, e + 8, voff + B)
             if tag == 34665:
                 exif_ifd_value = struct.unpack_from(ebo + "I", exif, e + 8)[0] + B
+            if tag == 34853:
+                gps_ifd_value = struct.unpack_from(ebo + "I", exif, e + 8)[0] + B
             if tag in (34665, 34853, 40965):
                 sub = struct.unpack_from(ebo + "I", exif, e + 8)[0]
                 relocate(sub)
@@ -195,6 +200,8 @@ def inject_exif_into_tiff(path, exif_bytes):
     n = struct.unpack_from(bo + "H", data, ifd0)[0]
     entries = [bytes(data[ifd0 + 2 + 12 * i : ifd0 + 2 + 12 * (i + 1)]) for i in range(n)]
     entries.append(struct.pack(bo + "HHII", 34665, 4, 1, exif_ifd_value))
+    if gps_ifd_value is not None:
+        entries.append(struct.pack(bo + "HHII", 34853, 4, 1, gps_ifd_value))
     entries.sort(key=lambda b: struct.unpack_from(bo + "H", b, 0)[0])
     next_ifd = struct.unpack_from(bo + "I", data, ifd0 + 2 + 12 * n)[0]
 
@@ -296,6 +303,13 @@ def synthetic_source():
     ifd[36868] = "2026:12:22 10:00:00"  # DateTimeDigitized
     ifd[37386] = (50, 1)  # FocalLength
     ifd[42036] = "Test Lens 50mm f/1.8"
+    gps = exif.get_ifd(0x8825)
+    gps[1] = "N"
+    gps[2] = (35, 1, 41, 1, 30, 1)  # GPSLatitude
+    gps[3] = "E"
+    gps[4] = (139, 1, 41, 1, 30, 1)  # GPSLongitude
+    gps[5] = b"\x00"  # GPSAltitudeRef (above sea level)
+    gps[29] = "2026:12:22"  # GPSDateStamp
     return rgb, icc, exif.tobytes()
 
 

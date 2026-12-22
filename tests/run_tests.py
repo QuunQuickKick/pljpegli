@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# Copyright (c) 2026 QQK
 """End-to-end tests for pljpegli.exe (run with the project venv).
 
     .venv\\Scripts\\python.exe tests\\run_tests.py
@@ -7,8 +9,10 @@ from __future__ import annotations
 import io
 import os
 import shutil
+import struct
 import subprocess
 import sys
+import zlib
 
 from PIL import Image, ImageCms
 import numpy as np
@@ -111,6 +115,9 @@ def main():
                 ex = im.getexif()
                 dto = ex.get_ifd(0x8769).get(36867)
                 check(bool(dto), f"{name}: DateTimeOriginal missing in output EXIF")
+                gps = ex.get_ifd(0x8825)
+                check(gps.get(1) == "N" and gps.get(3) == "E",
+                      f"{name}: GPS tags missing in output EXIF: {dict(gps)!r}")
                 if name.startswith("photo_srgb_") and name.endswith(".tif"):
                     check(ex.get(271) == "TestMake" and ex.get(272) == "TestModel",
                           f"{name}: Make/Model not rebuilt from TIFF IFD0: {ex.get(271)!r} {ex.get(272)!r}")
@@ -165,11 +172,28 @@ def main():
     # Never overwrite the input itself when suffix is empty.
     copy_jpg = os.path.join(naming, "photo.jpg")
     shutil.copyfile(os.path.join(DATA, "photo_srgb.jpg"), copy_jpg)
-    before = open(copy_jpg, "rb").read()
+    with open(copy_jpg, "rb") as f:
+        before = f.read()
     rc, out, err = run(["--suffix", "", copy_jpg])
     check(rc == 0, f"self-overwrite guard: exit {rc} {err}")
-    check(open(copy_jpg, "rb").read() == before, "input JPEG must not be modified")
+    with open(copy_jpg, "rb") as f:
+        check(f.read() == before, "input JPEG must not be modified")
     check(os.path.exists(os.path.join(naming, "photo_jpegli.jpg")), "self-overwrite fallback name")
+
+    # Same check through a differently-spelled output directory: "-o ." with a
+    # relative input must not overwrite "photo.jpg" with itself.
+    alias = os.path.join(WORK, "alias")
+    os.makedirs(alias)
+    alias_in = os.path.join(alias, "photo.jpg")
+    shutil.copyfile(os.path.join(DATA, "photo_srgb.jpg"), alias_in)
+    with open(alias_in, "rb") as f:
+        before = f.read()
+    rc, out, err = run(["-o", ".", "--suffix", "", "photo.jpg"], cwd=alias)
+    check(rc == 0, f"alias self-overwrite guard: exit {rc} {err}")
+    with open(alias_in, "rb") as f:
+        check(f.read() == before, "alias: input JPEG must not be modified")
+    check(os.path.exists(os.path.join(alias, "photo_jpegli.jpg")),
+          "alias: fallback output name missing")
 
     # PhotoLab 9 style: NZ6_0001_DxO.tif -> NZ6_0001_jpegli.jpg, temp removed.
     temp_in = os.path.join(naming, "NZ6_0001_DxO.tif")
@@ -312,6 +336,71 @@ def main():
     rc, out, err = run(["--chroma", "411", src])
     check(rc == 2 and "invalid chroma" in err, f"invalid option: rc={rc} err={err!r}")
 
+    # --- Suffix validation -------------------------------------------------
+    rc, out, err = run(["--suffix", "..\\evil", src])
+    check(rc == 2 and "invalid suffix" in err, f"invalid CLI suffix: rc={rc} err={err!r}")
+    rc, out, err = run(["--suffix", "a/b", src])
+    check(rc == 2 and "invalid suffix" in err, f"invalid CLI suffix (slash): rc={rc} err={err!r}")
+
+    badini = os.path.join(WORK, "badini")
+    os.makedirs(badini)
+    shutil.copyfile(EXE, os.path.join(badini, "pljpegli.exe"))
+    with open(os.path.join(badini, "pljpegli.ini"), "w", encoding="utf-8") as f:
+        f.write("suffix=sub/dir\nlog=false\n")
+    bi = os.path.join(badini, "photo_DxO.tif")
+    shutil.copyfile(os.path.join(DATA, "IMG_0001_openWith.tif"), bi)
+    rc, out, err = run([bi], exe=os.path.join(badini, "pljpegli.exe"))
+    check(rc == 0, f"invalid ini suffix: exit {rc} {err}")
+    check("invalid suffix" in out, "invalid ini suffix should produce a warning")
+    check(os.path.exists(os.path.join(badini, "photo_jpegli.jpg")),
+          "invalid ini suffix should fall back to the default suffix")
+    check(not os.path.exists(os.path.join(badini, "sub")),
+          "invalid ini suffix must not create subdirectories")
+
+    # --- Robustness against malformed / oversized metadata -----------------
+    # (a) PNG with an oversized eXIf chunk: decode must still succeed and the
+    #     EXIF must be skipped.
+    big = os.path.join(WORK, "big_exif.png")
+    w, h = 32, 32
+    raw = b"".join(b"\x00" + b"\x80" * (w * 3) for _ in range(h))
+
+    def png_chunk(tag, data):
+        return (struct.pack(">I", len(data)) + tag + data +
+                struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF))
+
+    png = b"\x89PNG\r\n\x1a\n"
+    png += png_chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+    png += png_chunk(b"eXIf", b"II*\x00" + b"\x00" * 70000)
+    png += png_chunk(b"IDAT", zlib.compress(raw))
+    png += png_chunk(b"IEND", b"")
+    with open(big, "wb") as f:
+        f.write(png)
+    rc, out, err = run(["-o", WORK, "--suffix", "_big", big])
+    check(rc == 0 and os.path.exists(os.path.join(WORK, "big_exif_big.jpg")),
+          f"oversized PNG eXIf: exit {rc} {err}")
+    if os.path.exists(os.path.join(WORK, "big_exif_big.jpg")):
+        with Image.open(os.path.join(WORK, "big_exif_big.jpg")) as im:
+            check(not im.info.get("exif"), "oversized eXIf should be skipped")
+
+    # (b) TIFF with a broken ExifIFD pointer: pixels must still be decoded.
+    broken = os.path.join(WORK, "broken_exif.tif")
+    with open(os.path.join(DATA, "photo_srgb_16.tif"), "rb") as f:
+        tif = bytearray(f.read())
+    bo = "<" if tif[:2] == b"II" else ">"
+    ifd0 = struct.unpack_from(bo + "I", tif, 4)[0]
+    n = struct.unpack_from(bo + "H", tif, ifd0)[0]
+    patched = False
+    for i in range(n):
+        e = ifd0 + 2 + 12 * i
+        if struct.unpack_from(bo + "H", tif, e)[0] == 34665:
+            struct.pack_into(bo + "I", tif, e + 8, 0xFFFFFF00)
+            patched = True
+    with open(broken, "wb") as f:
+        f.write(tif)
+    rc, out, err = run(["-o", WORK, "--suffix", "_broken", broken])
+    check(patched and rc == 0 and os.path.exists(os.path.join(WORK, "broken_exif_broken.jpg")),
+          f"broken TIFF ExifIFD pointer should not block decoding: rc={rc} err={err!r}")
+
     # --- 16-bit input really uses 16-bit precision --------------------------
     prec = os.path.join(WORK, "precision")
     os.makedirs(prec)
@@ -328,8 +417,10 @@ def main():
         rc, _, err = run(["-o", prec, "--suffix", "", "-d", "0.3", "--chroma", "444",
                           "--no-exif", os.path.join(prec, name)])
         check(rc == 0, f"precision {name}: rc={rc} {err}")
-    a16 = np.asarray(Image.open(os.path.join(prec, "grad16.jpg"))).astype(np.float64)
-    a8 = np.asarray(Image.open(os.path.join(prec, "grad8.jpg"))).astype(np.float64)
+    with Image.open(os.path.join(prec, "grad16.jpg")) as im:
+        a16 = np.asarray(im).astype(np.float64)
+    with Image.open(os.path.join(prec, "grad8.jpg")) as im:
+        a8 = np.asarray(im).astype(np.float64)
     ideal = rgb16.astype(np.float64) / 257.0
     mae16 = float(np.abs(a16 - ideal).mean())
     mae8 = float(np.abs(a8 - ideal).mean())
@@ -341,7 +432,8 @@ def main():
     logp = os.path.join(os.environ.get("LOCALAPPDATA", ""), "pljpegli", "pljpegli.log")
     check(os.path.exists(logp), f"log file missing: {logp}")
     if os.path.exists(logp):
-        txt = open(logp, encoding="utf-8", errors="replace").read()
+        with open(logp, encoding="utf-8", errors="replace") as f:
+            txt = f.read()
         check("photo_srgb_16.tif" in txt, "log should contain processed files")
 
     print(f"\n{passed} passed, {failed} failed")

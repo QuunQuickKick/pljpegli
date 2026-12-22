@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Copyright (c) 2026 QQK
 #include "win_decode.h"
 
 #include <propvarutil.h>
@@ -5,6 +7,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <new>
 
 #include "exif.h"
 
@@ -96,7 +99,8 @@ std::wstring FormatHr(const wchar_t* what, HRESULT hr) {
 bool ExtractIcc(IWICImagingFactory* factory, IWICBitmapFrameDecode* frame,
                 std::vector<uint8_t>* icc) {
   UINT count = 0;
-  if (FAILED(frame->GetColorContexts(0, nullptr, &count)) || count == 0)
+  if (FAILED(frame->GetColorContexts(0, nullptr, &count)) || count == 0 ||
+      count > 64)
     return false;
   std::vector<ComPtr<IWICColorContext>> ctx(count);
   std::vector<IWICColorContext*> raw(count, nullptr);
@@ -105,18 +109,23 @@ bool ExtractIcc(IWICImagingFactory* factory, IWICBitmapFrameDecode* frame,
     raw[i] = ctx[i].Get();
   }
   UINT got = 0;
-  if (FAILED(frame->GetColorContexts(count, raw.data(), &got))) return false;
+  if (FAILED(frame->GetColorContexts(count, raw.data(), &got)) || got > count)
+    return false;
   for (UINT i = 0; i < got; ++i) {
     WICColorContextType type = WICColorContextUninitialized;
     if (FAILED(ctx[i]->GetType(&type)) || type != WICColorContextProfile)
       continue;
     UINT cb = 0;
-    if (FAILED(ctx[i]->GetProfileBytes(0, nullptr, &cb)) || cb == 0) continue;
+    if (FAILED(ctx[i]->GetProfileBytes(0, nullptr, &cb)) || cb < 128 ||
+        cb > kMaxIccBytes)
+      continue;
     std::vector<uint8_t> bytes(cb);
     UINT written = 0;
     if (SUCCEEDED(ctx[i]->GetProfileBytes(cb, bytes.data(), &written)) &&
-        written > 0) {
+        written >= 128 && written <= cb) {
       bytes.resize(written);
+      // Basic ICC header sanity check: profile signature at offset 36.
+      if (memcmp(bytes.data() + 36, "acsp", 4) != 0) continue;
       *icc = std::move(bytes);
       return true;
     }
@@ -125,13 +134,18 @@ bool ExtractIcc(IWICImagingFactory* factory, IWICBitmapFrameDecode* frame,
 }
 
 bool PropToBlob(const PROPVARIANT& v, std::vector<uint8_t>* out) {
-  if (v.vt == VT_BLOB && v.blob.pBlobData) {
+  if (v.vt == VT_BLOB) {
+    if (!v.blob.pBlobData || v.blob.cbSize == 0 ||
+        v.blob.cbSize > kMaxIccBytes)
+      return false;
     out->assign(v.blob.pBlobData, v.blob.pBlobData + v.blob.cbSize);
-    return !out->empty();
+    return true;
   }
-  if (v.vt == (VT_VECTOR | VT_UI1) && v.caub.pElems) {
+  if (v.vt == (VT_VECTOR | VT_UI1)) {
+    if (!v.caub.pElems || v.caub.cElems == 0 || v.caub.cElems > kMaxIccBytes)
+      return false;
     out->assign(v.caub.pElems, v.caub.pElems + v.caub.cElems);
-    return !out->empty();
+    return true;
   }
   return false;
 }
@@ -160,8 +174,10 @@ bool DecodeImageWithWic(IWICImagingFactory* factory, const std::wstring& path,
   }
 
   ComPtr<IWICBitmapDecoder> decoder;
+  // OnDemand lets us decode the pixels even when a file carries malformed
+  // metadata (EXIF/ICC); metadata is then read best-effort below.
   HRESULT hr = factory->CreateDecoderFromFilename(
-      path.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnLoad,
+      path.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand,
       &decoder);
   if (FAILED(hr)) {
     *err = FormatHr(L"WIC decoder creation", hr);
@@ -183,8 +199,12 @@ bool DecodeImageWithWic(IWICImagingFactory* factory, const std::wstring& path,
     *err = L"image dimensions exceed the JPEG limit of 65535 pixels";
     return false;
   }
-  WICPixelFormatGUID native;
-  frame->GetPixelFormat(&native);
+  WICPixelFormatGUID native = {};
+  hr = frame->GetPixelFormat(&native);
+  if (FAILED(hr)) {
+    *err = FormatHr(L"WIC GetPixelFormat", hr);
+    return false;
+  }
   const bool gray = IsGrayFormat(native);
   const bool deep = IsDeepFormat(native);
 
@@ -213,14 +233,24 @@ bool DecodeImageWithWic(IWICImagingFactory* factory, const std::wstring& path,
 
   const uint64_t stride64 = (uint64_t)w * bytes_per_pixel;
   const uint64_t total64 = stride64 * h;
-  if (total64 > (uint64_t)4 << 30) {
+  // Keep the buffer well inside the 32-bit CopyPixels size parameter and
+  // avoid trying to allocate multi-gigabyte pixel buffers.
+  constexpr uint64_t kMaxDecodedBytes = 2ull << 30;
+  if (total64 == 0 || total64 > kMaxDecodedBytes ||
+      total64 > (uint64_t)0xFFFFFFFFull || stride64 > (uint64_t)0xFFFFFFFFull) {
     *err = L"image is too large to decode";
     return false;
   }
   const UINT stride = (UINT)stride64;
-  out->pixels.resize((size_t)total64);
+  try {
+    out->pixels.resize((size_t)total64);
+  } catch (const std::bad_alloc&) {
+    *err = L"not enough memory to decode the image";
+    return false;
+  }
   hr = converter->CopyPixels(nullptr, stride, (UINT)total64, out->pixels.data());
   if (FAILED(hr)) {
+    out->pixels.clear();
     *err = FormatHr(L"pixel decoding", hr);
     return false;
   }

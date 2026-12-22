@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Copyright (c) 2026 QQK
 #include "common.h"
 
 #include <algorithm>
@@ -89,6 +91,36 @@ bool ReadWholeFile(const std::wstring& path, std::vector<uint8_t>* data,
     DWORD read = 0;
     if (!ReadFile(h, data->data() + done, chunk, &read, nullptr) || read == 0) {
       CloseHandle(h);
+      return false;
+    }
+    done += read;
+  }
+  CloseHandle(h);
+  return true;
+}
+
+bool ReadFilePrefix(const std::wstring& path, size_t max_size,
+                    std::vector<uint8_t>* data) {
+  data->clear();
+  HANDLE h = CreateFileW(path.c_str(), GENERIC_READ,
+                         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                         nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (h == INVALID_HANDLE_VALUE) return false;
+  LARGE_INTEGER size;
+  if (!GetFileSizeEx(h, &size) || size.QuadPart <= 0) {
+    CloseHandle(h);
+    return false;
+  }
+  uint64_t want = (uint64_t)size.QuadPart;
+  if (want > max_size) want = max_size;
+  data->resize((size_t)want);
+  size_t done = 0;
+  while (done < data->size()) {
+    DWORD chunk = (DWORD)std::min<size_t>(data->size() - done, 1u << 24);
+    DWORD read = 0;
+    if (!ReadFile(h, data->data() + done, chunk, &read, nullptr) || read == 0) {
+      CloseHandle(h);
+      data->clear();
       return false;
     }
     done += read;

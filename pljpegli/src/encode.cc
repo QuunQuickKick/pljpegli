@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Copyright (c) 2026 QQK
 #include "encode.h"
 
 #include <csetjmp>
@@ -56,6 +58,10 @@ bool EncodeJpegli(const DecodedImage& img, const EncodeOptions& opt,
   out->clear();
   if (img.width == 0 || img.height == 0 || img.pixels.empty()) {
     *err = "empty image";
+    return false;
+  }
+  if (img.channels != 1 && img.channels != 3) {
+    *err = "unsupported channel count";
     return false;
   }
   const size_t bytes_per_sample = img.is_16bit ? 2 : 1;
@@ -129,11 +135,12 @@ bool EncodeJpegli(const DecodedImage& img, const EncodeOptions& opt,
                           JPEGLI_NATIVE_ENDIAN);
   jpegli_start_compress(&cinfo, TRUE);
 
-  if (opt.keep_icc && !img.icc.empty()) {
+  if (opt.keep_icc && img.icc.size() >= 128 && img.icc.size() <= kMaxIccBytes &&
+      memcmp(img.icc.data() + 36, "acsp", 4) == 0) {
     jpegli_write_icc_profile(&cinfo, img.icc.data(),
                              (unsigned int)img.icc.size());
   }
-  if (opt.keep_exif && !img.exif.empty() && img.exif.size() <= 65533) {
+  if (opt.keep_exif && img.exif.size() >= 6 && img.exif.size() <= 65533) {
     jpegli_write_marker(&cinfo, JPEG_APP0 + 1, img.exif.data(),
                         (unsigned int)img.exif.size());
   }
@@ -143,6 +150,13 @@ bool EncodeJpegli(const DecodedImage& img, const EncodeOptions& opt,
     jpegli_write_scanlines(&cinfo, &row, 1);
   }
   jpegli_finish_compress(&cinfo);
+  if (!outbuf || outsize == 0) {
+    if (outbuf) free(outbuf);
+    outbuf = nullptr;
+    jpegli_destroy_compress(&cinfo);
+    *err = "jpegli produced no output";
+    return false;
+  }
   out->assign(outbuf, outbuf + outsize);
   free(outbuf);
   outbuf = nullptr;

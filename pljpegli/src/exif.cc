@@ -1,3 +1,8 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Copyright (c) 2026 QQK
+//
+// EXIF extraction (JPEG APP1 / PNG eXIf) and TIFF -> EXIF APP1 rebuilding
+// from WIC metadata.
 #include "exif.h"
 
 #include <propvarutil.h>
@@ -23,6 +28,15 @@ constexpr uint16_t kTypeRational = 5;
 constexpr uint16_t kTypeUndefined = 7;
 constexpr uint16_t kTypeSlong = 9;
 constexpr uint16_t kTypeSrational = 10;
+
+// Maximum bytes of a single EXIF entry. The whole APP1 payload is limited to
+// 65533 bytes, so no useful single entry can be larger than this. Bounding it
+// early prevents a malicious TIFF from making us allocate huge buffers.
+constexpr size_t kMaxEntryBytes = 60000;
+// Maximum EXIF APP1 payload (including the "Exif\0\0" prefix).
+constexpr size_t kMaxApp1Payload = 65533;
+// JPEG/PNG headers (EXIF/ICC/XMP) are scanned from at most this many bytes.
+constexpr size_t kMetadataReadLimit = 64ull << 20;
 
 uint32_t TypeSize(uint16_t type) {
   switch (type) {
@@ -139,6 +153,7 @@ void AppendSRational(std::vector<uint8_t>* d, uint64_t raw) {
 bool PropToAscii(const PROPVARIANT& v, std::vector<uint8_t>* data) {
   if (v.vt == VT_LPSTR && v.pszVal) {
     size_t n = strlen(v.pszVal);
+    if (n > kMaxEntryBytes) return false;
     data->assign(v.pszVal, v.pszVal + n);
     data->push_back(0);
     return true;
@@ -147,7 +162,7 @@ bool PropToAscii(const PROPVARIANT& v, std::vector<uint8_t>* data) {
     const wchar_t* w = (v.vt == VT_BSTR) ? v.bstrVal : v.pwszVal;
     if (!w) return false;
     int n = WideCharToMultiByte(CP_ACP, 0, w, -1, nullptr, 0, nullptr, nullptr);
-    if (n <= 0) return false;
+    if (n <= 0 || (size_t)n > kMaxEntryBytes) return false;
     data->resize((size_t)n);
     WideCharToMultiByte(CP_ACP, 0, w, -1, (char*)data->data(), n, nullptr,
                         nullptr);
@@ -158,16 +173,20 @@ bool PropToAscii(const PROPVARIANT& v, std::vector<uint8_t>* data) {
 
 bool PropToBytes(const PROPVARIANT& v, std::vector<uint8_t>* data) {
   if (v.vt == VT_BLOB) {
-    if (!v.blob.pBlobData && v.blob.cbSize != 0) return false;
+    if (!v.blob.pBlobData || v.blob.cbSize == 0 ||
+        v.blob.cbSize > kMaxEntryBytes)
+      return false;
     data->assign(v.blob.pBlobData, v.blob.pBlobData + v.blob.cbSize);
     return true;
   }
   if (v.vt == (VT_VECTOR | VT_UI1) || v.vt == (VT_VECTOR | VT_I1)) {
+    const ULONG count = v.caub.cElems;
+    if (count == 0 || count > kMaxEntryBytes) return false;
     const uint8_t* p = (v.vt == (VT_VECTOR | VT_UI1))
                            ? v.caub.pElems
                            : (const uint8_t*)v.cac.pElems;
-    if (!p && v.caub.cElems != 0) return false;
-    data->assign(p, p + v.caub.cElems);
+    if (!p) return false;
+    data->assign(p, p + count);
     return true;
   }
   if (v.vt == VT_UI1) {
@@ -191,12 +210,18 @@ bool PropToShorts(const PROPVARIANT& v, std::vector<uint8_t>* data) {
     return true;
   }
   if (v.vt == (VT_VECTOR | VT_UI2)) {
+    if (v.caui.cElems == 0 || v.caui.cElems > kMaxEntryBytes / 2 ||
+        !v.caui.pElems)
+      return false;
     for (ULONG i = 0; i < v.caui.cElems; ++i) Put16(data, v.caui.pElems[i]);
-    return v.caui.cElems > 0;
+    return true;
   }
   if (v.vt == (VT_VECTOR | VT_I2)) {
-    for (ULONG i = 0; i < v.cai.cElems; ++i) Put16(data, (uint16_t)v.cai.pElems[i]);
-    return v.cai.cElems > 0;
+    if (v.cai.cElems == 0 || v.cai.cElems > kMaxEntryBytes / 2 || !v.cai.pElems)
+      return false;
+    for (ULONG i = 0; i < v.cai.cElems; ++i)
+      Put16(data, (uint16_t)v.cai.pElems[i]);
+    return true;
   }
   return false;
 }
@@ -216,12 +241,18 @@ bool PropToLongs(const PROPVARIANT& v, std::vector<uint8_t>* data,
     return true;
   }
   if (v.vt == (VT_VECTOR | VT_UI4)) {
+    if (v.caul.cElems == 0 || v.caul.cElems > kMaxEntryBytes / 4 ||
+        !v.caul.pElems)
+      return false;
     for (ULONG i = 0; i < v.caul.cElems; ++i) Put32(data, v.caul.pElems[i]);
-    return v.caul.cElems > 0;
+    return true;
   }
   if (v.vt == (VT_VECTOR | VT_I4)) {
-    for (ULONG i = 0; i < v.cal.cElems; ++i) Put32(data, (uint32_t)v.cal.pElems[i]);
-    return v.cal.cElems > 0;
+    if (v.cal.cElems == 0 || v.cal.cElems > kMaxEntryBytes / 4 || !v.cal.pElems)
+      return false;
+    for (ULONG i = 0; i < v.cal.cElems; ++i)
+      Put32(data, (uint32_t)v.cal.pElems[i]);
+    return true;
   }
   (void)is_signed;
   return false;
@@ -244,19 +275,28 @@ bool PropToRationals(const PROPVARIANT& v, std::vector<uint8_t>* data,
     return true;
   }
   if (v.vt == (VT_VECTOR | VT_UI8)) {
+    if (v.cauh.cElems == 0 || v.cauh.cElems > kMaxEntryBytes / 8 ||
+        !v.cauh.pElems)
+      return false;
     for (ULONG i = 0; i < v.cauh.cElems; ++i) append(v.cauh.pElems[i].QuadPart);
-    return v.cauh.cElems > 0;
+    return true;
   }
   if (v.vt == (VT_VECTOR | VT_I8)) {
-    for (ULONG i = 0; i < v.cah.cElems; ++i) append((uint64_t)v.cah.pElems[i].QuadPart);
-    return v.cah.cElems > 0;
+    if (v.cah.cElems == 0 || v.cah.cElems > kMaxEntryBytes / 8 || !v.cah.pElems)
+      return false;
+    for (ULONG i = 0; i < v.cah.cElems; ++i)
+      append((uint64_t)v.cah.pElems[i].QuadPart);
+    return true;
   }
   if (v.vt == (VT_VECTOR | VT_UI4) && (v.caul.cElems % 2) == 0) {
+    if (v.caul.cElems == 0 || v.caul.cElems > kMaxEntryBytes / 4 ||
+        !v.caul.pElems)
+      return false;
     for (ULONG i = 0; i + 1 < v.caul.cElems; i += 2) {
       uint64_t raw = ((uint64_t)v.caul.pElems[i + 1] << 32) | v.caul.pElems[i];
       append(raw);
     }
-    return v.caul.cElems > 0;
+    return true;
   }
   if (v.vt == VT_UI4) {
     append(v.ulVal);  // n/1
@@ -300,17 +340,22 @@ bool ConvertProp(const PROPVARIANT& v, uint16_t type,
     default:
       ok = false;
   }
-  if (!ok || data->empty()) return false;
+  if (!ok || data->empty() || data->size() > kMaxEntryBytes) return false;
   uint32_t ts = TypeSize(type);
   if (ts == 0 || (data->size() % ts) != 0) return false;
-  *count = (uint32_t)(data->size() / ts);
-  return *count > 0;
+  const size_t n_values = data->size() / ts;
+  if (n_values == 0 || n_values > 0xFFFFFFFFull) return false;
+  *count = (uint32_t)n_values;
+  return true;
 }
 
-// Parses "/{ushort=1234}" (decimal or 0x hex) into a tag number.
+// Parses "/{ushort=1234}" (decimal or 0x hex) into a tag number. If the name
+// contains several path components, the last "ushort=" is used.
 bool ParseTagName(const wchar_t* name, uint16_t* tag) {
   if (!name) return false;
-  const wchar_t* p = wcsstr(name, L"ushort=");
+  const wchar_t* p = nullptr;
+  for (const wchar_t* q = name; (q = wcsstr(q, L"ushort=")) != nullptr; q += 7)
+    p = q;
   if (!p) return false;
   p += 7;
   wchar_t* end = nullptr;
@@ -333,11 +378,15 @@ void CollectEntries(IWICMetadataQueryReader* reader, const TagDef* defs,
   IEnumString* en = nullptr;
   if (FAILED(reader->GetEnumerator(&en)) || !en) return;
   LPOLESTR name = nullptr;
-  while (en->Next(1, &name, nullptr) == S_OK && name) {
+  ULONG fetched = 0;
+  while (en->Next(1, &name, &fetched) == S_OK && fetched == 1 && name) {
     uint16_t tag = 0;
     if (ParseTagName(name, &tag)) {
       const TagDef* def = FindTag(defs, ndefs, tag);
-      if (def) {
+      const bool duplicate =
+          def && std::any_of(entries->begin(), entries->end(),
+                             [tag](const Entry& e) { return e.tag == tag; });
+      if (def && !duplicate) {
         PROPVARIANT v;
         PropVariantInit(&v);
         if (SUCCEEDED(reader->GetMetadataByName(name, &v))) {
@@ -352,6 +401,7 @@ void CollectEntries(IWICMetadataQueryReader* reader, const TagDef* defs,
       }
     }
     CoTaskMemFree(name);
+    name = nullptr;
   }
   en->Release();
 }
@@ -431,20 +481,8 @@ bool SerializeExif(std::vector<Entry> ifd0, std::vector<Entry> exif,
   if (!gps.empty()) ifds.push_back(&gps);
   if (!interop.empty()) ifds.push_back(&interop);
 
-  // Assign out-of-line data offsets.
-  uint32_t cursor = data_off;
-  for (auto* ifd : ifds) {
-    for (auto& e : *ifd) {
-      if (e.data.size() > 4) {
-        e.count = e.count;  // already set
-        // Store the offset temporarily in the first 4 bytes of a side field.
-        // We keep the offset in the high bits of a separate vector below.
-        cursor = Align4(cursor + (uint32_t)e.data.size());
-      }
-    }
-  }
   std::vector<uint8_t> blob;
-  blob.reserve(cursor);
+  blob.reserve(data_off);
   blob.push_back('I');
   blob.push_back('I');
   Put16(&blob, 42);
@@ -534,7 +572,7 @@ bool BuildExifFromWicImpl(IWICMetadataQueryReader* root,
 bool ExtractExifFromJpegFile(const std::wstring& path,
                              std::vector<uint8_t>* out) {
   std::vector<uint8_t> bytes;
-  if (!ReadWholeFile(path, &bytes, 512ull << 20)) return false;
+  if (!ReadFilePrefix(path, kMetadataReadLimit, &bytes)) return false;
   if (bytes.size() < 4 || bytes[0] != 0xFF || bytes[1] != 0xD8) return false;
   size_t pos = 2;
   while (pos + 4 <= bytes.size()) {
@@ -567,7 +605,7 @@ bool ExtractExifFromJpegFile(const std::wstring& path,
 bool ExtractExifFromPngFile(const std::wstring& path,
                             std::vector<uint8_t>* out) {
   std::vector<uint8_t> bytes;
-  if (!ReadWholeFile(path, &bytes, 512ull << 20)) return false;
+  if (!ReadFilePrefix(path, kMetadataReadLimit, &bytes)) return false;
   static const uint8_t kSig[8] = {137, 80, 78, 71, 13, 10, 26, 10};
   if (bytes.size() < 8 || memcmp(bytes.data(), kSig, 8) != 0) return false;
   size_t pos = 8;
@@ -584,7 +622,8 @@ bool ExtractExifFromPngFile(const std::wstring& path,
         p += 6;
         n -= 6;
       }
-      if (n < 8) return false;
+      // Larger payloads can never be embedded in a single APP1 marker.
+      if (n < 8 || n + 6 > kMaxApp1Payload) return false;
       out->clear();
       out->insert(out->end(), {'E', 'x', 'i', 'f', 0, 0});
       out->insert(out->end(), p, p + n);

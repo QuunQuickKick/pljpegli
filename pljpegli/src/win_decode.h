@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Copyright (c) 2026 QQK
+//
 // WIC based image decoding for pljpegli (TIFF/PNG/JPEG/BMP/...).
 #pragma once
 
