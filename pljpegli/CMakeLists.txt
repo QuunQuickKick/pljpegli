@@ -34,7 +34,14 @@ if(GIT_FOUND)
   endif()
 endif()
 
-set(PLJPEGLI_VERSION "0.2.0" CACHE STRING "pljpegli version")
+# The version below is the source of truth. build.ps1 -Version passes the
+# version via the PLJPEGLI_VERSION_OVERRIDE environment variable, so changing
+# the default here takes effect even with an existing build directory and no
+# cached value can go stale.
+set(PLJPEGLI_VERSION "0.2.0")
+if(DEFINED ENV{PLJPEGLI_VERSION_OVERRIDE} AND NOT "$ENV{PLJPEGLI_VERSION_OVERRIDE}" STREQUAL "")
+  set(PLJPEGLI_VERSION "$ENV{PLJPEGLI_VERSION_OVERRIDE}")
+endif()
 
 add_executable(pljpegli WIN32
   src/main.cc

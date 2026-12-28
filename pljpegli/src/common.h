@@ -64,5 +64,9 @@ bool ReadWholeFile(const std::wstring& path, std::vector<uint8_t>* data,
 // scanning JPEG/PNG headers without loading multi-hundred-megabyte files.
 bool ReadFilePrefix(const std::wstring& path, size_t max_size,
                     std::vector<uint8_t>* data);
+// Reads exactly `size` bytes at `offset` from the file. Returns false on any
+// I/O error or if the file does not contain the full range.
+bool ReadFileRange(const std::wstring& path, uint64_t offset, size_t size,
+                   std::vector<uint8_t>* data);
 
 }  // namespace pl

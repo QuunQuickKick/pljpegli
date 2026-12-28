@@ -22,6 +22,13 @@ import make_testdata
 
 XMP = make_testdata.synthetic_xmp()
 
+
+def xmp_of_size(n):
+    head = b'<x:xmpmeta xmlns:x="adobe:ns:meta/">'
+    tail = b"</x:xmpmeta>"
+    return head + b" " * (n - len(head) - len(tail)) + tail
+
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(ROOT, "tests", "data")
 WORK = os.path.join(ROOT, "tests", "work")
@@ -584,6 +591,27 @@ def main():
         check("XMP no" in out, f"large XMP log should be XMP no: {out!r}")
         with Image.open(p) as im:
             check(im.size == (64, 48), "large XMP output should still be encoded")
+
+    # (c2) XMP size boundary for the JPEG APP1 segment (65,504 accepted,
+    # 65,505 skipped)
+    for n in (65504, 65505):
+        xd = xmp_of_size(n)
+        bp = os.path.join(xmpdir, f"xmp_{n}.png")
+        make_testdata.write_png16(bp, np.zeros((16, 16, 3), np.uint8), b"", b"", xd)
+        rc, out, err = run(["-o", xmpdir, "--suffix", f"_{n}", bp])
+        p2 = os.path.join(xmpdir, f"xmp_{n}_{n}.jpg")
+        check(rc == 0 and os.path.exists(p2), f"XMP boundary {n}: rc={rc} {err}")
+        if os.path.exists(p2):
+            if n == 65504:
+                check(jpeg_xmp(p2) == xd,
+                      "65,504-byte XMP should fit in one APP1 segment")
+                check("XMP yes" in out and "too large" not in out,
+                      f"65,504-byte XMP should not warn: {out!r}")
+            else:
+                check(jpeg_xmp(p2) == b"", "65,505-byte XMP should be skipped")
+                check("XMP data is too large for a JPEG APP1 segment" in out and
+                      "XMP no" in out,
+                      f"65,505-byte XMP should warn and log XMP no: {out!r}")
 
     # (d) JPEG with an Extended XMP segment: warning, main XMP kept
     ext_jpg = os.path.join(xmpdir, "xmp_extended.jpg")

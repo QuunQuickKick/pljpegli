@@ -200,8 +200,14 @@ Invoke-DevStep 'jpegli-build' ("`"$cmake`" --build `"$jpegliBuildFwd`" --target 
 Write-Step '4/5 Building pljpegli.exe (front-end)'
 $wrapperSrc = (Join-Path $root 'pljpegli') -replace '\\', '/'
 $wrapperBuild = (Join-Path $buildDir 'pljpegli') -replace '\\', '/'
-$versionArg = if ($Version) { "-DPLJPEGLI_VERSION=`"$Version`"" } else { '' }
-Invoke-DevStep 'pljpegli-configure' ("`"$cmake`" -S `"$wrapperSrc`" -B `"$wrapperBuild`" -G Ninja -DCMAKE_MAKE_PROGRAM=`"$ninja`" -DCMAKE_BUILD_TYPE=Release -DJPEGLI_ROOT=`"$jpegliSrcFwd`" -DJPEGLI_BUILD=`"$jpegliBuildFwd`" -DCMAKE_POLICY_VERSION_MINIMUM=3.5 $versionArg $trimArgs")
+# Pass the version override through the environment so no stale CMake cache
+# entry survives a later build without -Version.
+if ($Version) {
+  $env:PLJPEGLI_VERSION_OVERRIDE = $Version
+} else {
+  Remove-Item Env:PLJPEGLI_VERSION_OVERRIDE -ErrorAction SilentlyContinue
+}
+Invoke-DevStep 'pljpegli-configure' ("`"$cmake`" -S `"$wrapperSrc`" -B `"$wrapperBuild`" -G Ninja -DCMAKE_MAKE_PROGRAM=`"$ninja`" -DCMAKE_BUILD_TYPE=Release -DJPEGLI_ROOT=`"$jpegliSrcFwd`" -DJPEGLI_BUILD=`"$jpegliBuildFwd`" -DCMAKE_POLICY_VERSION_MINIMUM=3.5 $trimArgs")
 Invoke-DevStep 'pljpegli-build' ("`"$cmake`" --build `"$wrapperBuild`" --parallel")
 
 # --- 5. Package dist/ (main) and dist-tools/ (upstream tools) ----------------

@@ -46,7 +46,7 @@ python -m venv .venv
 3. jpegli を `build\jpegli` で CMake + Ninja 構成し、`cjpegli` / `djpegli` をビルド。
    - `JPEGLI_STATIC=ON`（`/MT`、静的実行ファイル）、`JPEGLI_BUNDLE_LIBPNG=ON`、`BUILD_TESTING=OFF`、Doxygen/Man/JNI/Benchmark/DevTools/Fuzzers/OpenEXR は OFF、`JPEGLI_ENABLE_SJPEG=ON`、`JPEGLI_ENABLE_SKCMS=OFF`（lcms2 を使用）、`AWK=FALSE`（libpng は同梱の prebuilt `pnglibconf.h` を使用）。
    - `JPEG_LIBRARY` / `JPEG_INCLUDE_DIR` に 2. の libjpeg-turbo を指定（cjpegli の JPEG 入力対応）。
-4. `pljpegli\` の `pljpegli.exe` を `build\pljpegli` でビルド（jpegli-static.lib と hwy.lib、WIC をリンク）。`-Version` 指定時は `-DPLJPEGLI_VERSION=<ver>` を渡す。
+4. `pljpegli\` の `pljpegli.exe` を `build\pljpegli` でビルド（jpegli-static.lib と hwy.lib、WIC をリンク）。`-Version` 指定時は環境変数 `PLJPEGLI_VERSION_OVERRIDE` でバージョンを渡す（既定値は `pljpegli\CMakeLists.txt` の `PLJPEGLI_VERSION`。CMake のキャッシュに古いバージョンが残らない）。
 5. 配布用フォルダを 2 つ作成する。
    - `dist\`（メイン: `pljpegli.exe` 用）— `pljpegli.exe`・`pljpegli.ini`・`README.md`・`docs\`・`LICENSE`・`THIRD_PARTY_NOTICES.md`・`licenses\`（`jpegli-LICENSE` / `jpegli-PATENTS` / `LICENSE.highway` の 3 ファイル）
    - `dist-tools\`（`jpegli-tools` zip: 本家ツールの非公式ビルド）— `cjpegli.exe`・`djpegli.exe`・`docs\jpegli-tools.md` からコピーした `README.md`・`VERSION.txt`・`LICENSE`・`THIRD_PARTY_NOTICES.md`・`licenses\`（全 11 ファイル）
@@ -68,7 +68,7 @@ python -m venv .venv
 # ローカルの JPEG 写真を画素ソースに使いたい場合（任意）
 .\.venv\Scripts\python.exe tests\make_testdata.py --samples C:\path\to\photos
 
-# テスト実行（173 項目）
+# テスト実行
 .\.venv\Scripts\python.exe tests\run_tests.py
 ```
 

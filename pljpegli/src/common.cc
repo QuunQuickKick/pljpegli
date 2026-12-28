@@ -129,4 +129,35 @@ bool ReadFilePrefix(const std::wstring& path, size_t max_size,
   return true;
 }
 
+bool ReadFileRange(const std::wstring& path, uint64_t offset, size_t size,
+                   std::vector<uint8_t>* data) {
+  data->clear();
+  if (size == 0) return true;
+  if (size > (size_t)0xFFFFFFFFull) return false;
+  HANDLE h = CreateFileW(path.c_str(), GENERIC_READ,
+                         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                         nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (h == INVALID_HANDLE_VALUE) return false;
+  LARGE_INTEGER pos;
+  pos.QuadPart = (LONGLONG)offset;
+  if (!SetFilePointerEx(h, pos, nullptr, FILE_BEGIN)) {
+    CloseHandle(h);
+    return false;
+  }
+  data->resize(size);
+  size_t done = 0;
+  while (done < data->size()) {
+    DWORD chunk = (DWORD)std::min<size_t>(data->size() - done, 1u << 24);
+    DWORD read = 0;
+    if (!ReadFile(h, data->data() + done, chunk, &read, nullptr) || read == 0) {
+      CloseHandle(h);
+      data->clear();
+      return false;
+    }
+    done += read;
+  }
+  CloseHandle(h);
+  return true;
+}
+
 }  // namespace pl

@@ -788,49 +788,58 @@ XmpStatus ExtractXmpFromTiffWic(IWICMetadataQueryReader* root,
 XmpStatus ExtractXmpFromTiffFile(const std::wstring& path,
                                  std::vector<uint8_t>* out) {
   out->clear();
-  std::vector<uint8_t> bytes;
-  if (!ReadFilePrefix(path, kMetadataReadLimit, &bytes)) return XmpStatus::kNone;
-  if (bytes.size() < 8) return XmpStatus::kNone;
+  std::vector<uint8_t> header;
+  if (!ReadFileRange(path, 0, 8, &header)) return XmpStatus::kNone;
   bool little_endian = false;
-  if (bytes[0] == 'I' && bytes[1] == 'I') {
+  if (header[0] == 'I' && header[1] == 'I') {
     little_endian = true;
-  } else if (bytes[0] == 'M' && bytes[1] == 'M') {
+  } else if (header[0] == 'M' && header[1] == 'M') {
     little_endian = false;
   } else {
     return XmpStatus::kNone;
   }
-  auto r16 = [&](size_t off) -> uint32_t {
-    if (little_endian) {
-      return (uint32_t)bytes[off] | ((uint32_t)bytes[off + 1] << 8);
-    }
-    return ((uint32_t)bytes[off] << 8) | bytes[off + 1];
+  auto u16 = [&](const uint8_t* p) -> uint32_t {
+    if (little_endian) return (uint32_t)p[0] | ((uint32_t)p[1] << 8);
+    return ((uint32_t)p[0] << 8) | p[1];
   };
-  auto r32 = [&](size_t off) -> uint32_t {
+  auto u32 = [&](const uint8_t* p) -> uint32_t {
     if (little_endian) {
-      return (uint32_t)bytes[off] | ((uint32_t)bytes[off + 1] << 8) |
-             ((uint32_t)bytes[off + 2] << 16) | ((uint32_t)bytes[off + 3] << 24);
+      return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) |
+             ((uint32_t)p[3] << 24);
     }
-    return ((uint32_t)bytes[off] << 24) | ((uint32_t)bytes[off + 1] << 16) |
-           ((uint32_t)bytes[off + 2] << 8) | bytes[off + 3];
+    return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) |
+           ((uint32_t)p[2] << 8) | p[3];
   };
   // Classic TIFF only; BigTIFF (magic 43) is left to the WIC path.
-  if (r16(2) != 42) return XmpStatus::kNone;
-  const size_t ifd0 = r32(4);
-  if (ifd0 < 8 || ifd0 + 2 > bytes.size()) return XmpStatus::kNone;
-  const size_t count = r16(ifd0);
-  if (count == 0 || count > 65535 || ifd0 + 2 + count * 12 > bytes.size())
+  if (u16(header.data() + 2) != 42) return XmpStatus::kNone;
+  const uint64_t ifd0 = u32(header.data() + 4);
+  if (ifd0 < 8) return XmpStatus::kNone;
+  std::vector<uint8_t> count_buf;
+  if (!ReadFileRange(path, ifd0, 2, &count_buf)) return XmpStatus::kNone;
+  const uint32_t count = u16(count_buf.data());
+  if (count == 0 || count > 65535) return XmpStatus::kNone;
+  // Reads only the IFD0 entry table and the tag value itself, so this works
+  // regardless of the total TIFF size (e.g. multi-hundred-megabyte images).
+  std::vector<uint8_t> entries;
+  if (!ReadFileRange(path, ifd0 + 2, (size_t)count * 12, &entries))
     return XmpStatus::kNone;
-  for (size_t i = 0; i < count; ++i) {
-    const size_t e = ifd0 + 2 + i * 12;
-    if (r16(e) != 700) continue;
-    const uint32_t type = r16(e + 2);
-    const uint32_t n = r32(e + 4);
+  for (uint32_t i = 0; i < count; ++i) {
+    const uint8_t* e = entries.data() + (size_t)i * 12;
+    if (u16(e) != 700) continue;
+    const uint32_t type = u16(e + 2);
+    const uint32_t n = u32(e + 4);
     if (type != 1 && type != 2 && type != 7) return XmpStatus::kNone;
     if (n == 0) return XmpStatus::kNone;
     if (n > kMaxXmpBytes) return XmpStatus::kTooLarge;
-    const size_t off = n <= 4 ? e + 8 : (size_t)r32(e + 8);
-    if (off > bytes.size() || n > bytes.size() - off) return XmpStatus::kNone;
-    out->assign(bytes.begin() + off, bytes.begin() + off + n);
+    if (n <= 4) {
+      out->assign(e + 8, e + 8 + n);
+      return XmpStatus::kOk;
+    }
+    const uint64_t off = u32(e + 8);
+    if (off == 0) return XmpStatus::kNone;
+    std::vector<uint8_t> value;
+    if (!ReadFileRange(path, off, n, &value)) return XmpStatus::kNone;
+    *out = std::move(value);
     return XmpStatus::kOk;
   }
   return XmpStatus::kNone;

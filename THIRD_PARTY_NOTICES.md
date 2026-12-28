@@ -85,6 +85,8 @@ Both zips also include `LICENSE` and this `THIRD_PARTY_NOTICES.md`.
   revision above. Its `LICENSE` and `PATENTS` files are kept in the submodule.
 - The pljpegli-specific code in this repository is licensed under the
   BSD-3-Clause license, Copyright (c) 2026 QQK; see `LICENSE`.
+- XMP metadata is copied as raw bytes by this project's own code; no
+  third-party XMP toolkit or SDK is used.
 - This software is based in part on the work of the Independent JPEG Group.
 - The executables are built with MSVC and statically link the Microsoft C/C++
   runtime; redistribution of that runtime is covered by the Microsoft Visual
