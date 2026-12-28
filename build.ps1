@@ -22,16 +22,14 @@
 .PARAMETER SkipTests
   Do not run the Python end-to-end tests after packaging.
 
-.PARAMETER Version
-  Override the pljpegli version (default: PLJPEGLI_VERSION in
-  pljpegli\CMakeLists.txt, currently 0.2.0). A leading "v" is accepted, so
-  "-Version v0.1.0" and "-Version 0.1.0" are equivalent.
+.NOTES
+  The version is read from the repository-root VERSION file (single source of
+  truth). Use tools\release.ps1 to update the version and create a release tag.
 #>
 [CmdletBinding()]
 param(
   [switch]$Clean,
-  [switch]$SkipTests,
-  [string]$Version = ''
+  [switch]$SkipTests
 )
 
 $ErrorActionPreference = 'Stop'
@@ -42,15 +40,16 @@ $buildDir = Join-Path $root 'build'
 $distDir = Join-Path $root 'dist'
 $distToolsDir = Join-Path $root 'dist-tools'
 
-if ($Version) {
-  $Version = $Version.Trim()
-  if ($Version.StartsWith('v') -or $Version.StartsWith('V')) {
-    $Version = $Version.Substring(1)
-  }
-  if ($Version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$') {
-    Write-Host "ERROR: invalid version '$Version' (expected SemVer such as 0.1.0 or 0.2.0-beta.1)" -ForegroundColor Red
-    exit 1
-  }
+# Version: single source of truth is the repository-root VERSION file.
+$versionFile = Join-Path $root 'VERSION'
+if (-not (Test-Path -LiteralPath $versionFile)) {
+  Write-Host 'ERROR: VERSION file not found.' -ForegroundColor Red
+  exit 1
+}
+$pljpegliVersion = ([System.IO.File]::ReadAllText($versionFile)).Trim()
+if ($pljpegliVersion -notmatch '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$') {
+  Write-Host "ERROR: invalid version '$pljpegliVersion' in VERSION (expected SemVer such as 0.2.0)" -ForegroundColor Red
+  exit 1
 }
 
 function Write-Step([string]$msg) {
@@ -62,6 +61,12 @@ function Fail([string]$msg) {
   Write-Host "ERROR: $msg" -ForegroundColor Red
   exit 1
 }
+
+# Verify VERSION / README.md / docs\build.md consistency before building.
+$checkVersionScript = Join-Path $root 'tools\check-version.ps1'
+if (-not (Test-Path -LiteralPath $checkVersionScript)) { Fail 'tools\check-version.ps1 not found.' }
+& $checkVersionScript
+if ($LASTEXITCODE -ne 0) { Fail 'version consistency check failed.' }
 
 # --- Locate Visual Studio Build Tools --------------------------------------
 $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
@@ -80,6 +85,7 @@ if (-not (Test-Path $vsDevCmd)) { Fail "VsDevCmd.bat not found at $vsDevCmd" }
 Write-Host "Visual Studio : $vsPath"
 Write-Host "CMake         : $cmake"
 Write-Host "Ninja         : $ninja"
+Write-Host "Version       : $pljpegliVersion"
 
 function Invoke-DevStep {
   param([string]$Name, [string]$CommandLine)
@@ -200,13 +206,6 @@ Invoke-DevStep 'jpegli-build' ("`"$cmake`" --build `"$jpegliBuildFwd`" --target 
 Write-Step '4/5 Building pljpegli.exe (front-end)'
 $wrapperSrc = (Join-Path $root 'pljpegli') -replace '\\', '/'
 $wrapperBuild = (Join-Path $buildDir 'pljpegli') -replace '\\', '/'
-# Pass the version override through the environment so no stale CMake cache
-# entry survives a later build without -Version.
-if ($Version) {
-  $env:PLJPEGLI_VERSION_OVERRIDE = $Version
-} else {
-  Remove-Item Env:PLJPEGLI_VERSION_OVERRIDE -ErrorAction SilentlyContinue
-}
 Invoke-DevStep 'pljpegli-configure' ("`"$cmake`" -S `"$wrapperSrc`" -B `"$wrapperBuild`" -G Ninja -DCMAKE_MAKE_PROGRAM=`"$ninja`" -DCMAKE_BUILD_TYPE=Release -DJPEGLI_ROOT=`"$jpegliSrcFwd`" -DJPEGLI_BUILD=`"$jpegliBuildFwd`" -DCMAKE_POLICY_VERSION_MINIMUM=3.5 $trimArgs")
 Invoke-DevStep 'pljpegli-build' ("`"$cmake`" --build `"$wrapperBuild`" --parallel")
 
@@ -225,15 +224,6 @@ if ($jpegliCmake -match 'set\(JPEGLI_MAJOR_VERSION\s+(\d+)\)') { $vMajor = $Matc
 if ($jpegliCmake -match 'set\(JPEGLI_MINOR_VERSION\s+(\d+)\)') { $vMinor = $Matches[1] } else { $vMinor = '0' }
 if ($jpegliCmake -match 'set\(JPEGLI_PATCH_VERSION\s+(\d+)\)') { $vPatch = $Matches[1] } else { $vPatch = '0' }
 $jpegliVersion = "$vMajor.$vMinor.$vPatch"
-
-$pljpegliCmake = Get-Content (Join-Path $root 'pljpegli\CMakeLists.txt') -Raw
-if ($Version) {
-  $pljpegliVersion = $Version
-} elseif ($pljpegliCmake -match 'set\(PLJPEGLI_VERSION\s+"([^"]+)"') {
-  $pljpegliVersion = $Matches[1]
-} else {
-  $pljpegliVersion = 'unknown'
-}
 
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 [System.IO.File]::WriteAllText((Join-Path $buildDir 'jpegli-version.txt'), "$jpegliVersion-$jpegliShort", $utf8NoBom)
@@ -269,6 +259,12 @@ $mainLicenses = @(
 )
 foreach ($l in $mainLicenses) {
   Copy-RequiredFile $l[0] (Join-Path $distDir 'licenses') $l[1]
+}
+
+# Verify that the packaged executable reports the version from VERSION.
+$versionOut = (& (Join-Path $distDir 'pljpegli.exe') --version | Out-String).Trim()
+if ($LASTEXITCODE -ne 0 -or -not $versionOut.StartsWith("pljpegli $pljpegliVersion ")) {
+  Fail "binary version check failed: expected 'pljpegli $pljpegliVersion ...', got '$versionOut'"
 }
 
 # --- jpegli-tools zip: upstream cjpegli/djpegli (unofficial build) ---
@@ -323,6 +319,7 @@ Get-ChildItem $distToolsDir -File | Sort-Object Name | ForEach-Object {
 }
 Write-Host ("    licenses/                {0} files" -f (Get-ChildItem (Join-Path $distToolsDir 'licenses')).Count)
 Write-Host ("  jpegli-tools version string: {0}-{1} (unofficial)" -f $jpegliVersion, $jpegliShort)
+Write-Host ("  pljpegli version: {0}" -f $pljpegliVersion)
 
 # --- Optional tests ----------------------------------------------------------
 if (-not $SkipTests) {

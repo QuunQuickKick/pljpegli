@@ -40,33 +40,29 @@ jobs:
         id: version
         shell: pwsh
         run: |
-          $version = ''
-          if ($env:GITHUB_REF -like 'refs/tags/v*') {
-            $version = $env:GITHUB_REF_NAME.Substring(1)
-            $cmake = Get-Content 'pljpegli\CMakeLists.txt' -Raw
-            if ($cmake -notmatch 'set\(PLJPEGLI_VERSION\s+"([^"]+)"') {
-              Write-Error 'PLJPEGLI_VERSION not found in pljpegli\CMakeLists.txt'
-              exit 1
-            }
-            $defaultVersion = $Matches[1]
-            if ($defaultVersion -ne $version) {
-              Write-Error "Tag version ($version) does not match PLJPEGLI_VERSION in pljpegli\CMakeLists.txt ($defaultVersion)"
+          if (-not (Test-Path 'VERSION')) {
+            Write-Error 'VERSION file not found'
+            exit 1
+          }
+          $version = (Get-Content -Raw 'VERSION').Trim()
+          if ($version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$') {
+            Write-Error "Invalid version in VERSION: $version"
+            exit 1
+          }
+          $isTag = $env:GITHUB_REF -like 'refs/tags/v*'
+          if ($isTag) {
+            $tagVersion = $env:GITHUB_REF_NAME.Substring(1)
+            if ($tagVersion -ne $version) {
+              Write-Error "Tag version ($tagVersion) does not match VERSION ($version)"
               exit 1
             }
           }
           "version=$version" >> $env:GITHUB_OUTPUT
-          if ($version) { "asset_version=$version" >> $env:GITHUB_OUTPUT } else { "asset_version=dev" >> $env:GITHUB_OUTPUT }
+          if ($isTag) { "asset_version=$version" >> $env:GITHUB_OUTPUT } else { "asset_version=dev" >> $env:GITHUB_OUTPUT }
 
       - name: Build and test
         shell: pwsh
-        env:
-          PLJPEGLI_VERSION_OVERRIDE: ${{ steps.version.outputs.version }}
-        run: |
-          if ($env:PLJPEGLI_VERSION_OVERRIDE) {
-            .\build.ps1 -Version $env:PLJPEGLI_VERSION_OVERRIDE
-          } else {
-            .\build.ps1
-          }
+        run: .\build.ps1
 
       - name: Package release zips
         id: package

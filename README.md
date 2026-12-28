@@ -74,7 +74,7 @@ python -m venv .venv
 
 - 必要なもの: Windows 10/11 x64、Visual Studio 2022 Build Tools（C++ x64、CMake、Ninja）、Git、PowerShell 5.1+、テスト用に Python 3
 - `jpegli` はサブモジュールとして commit 固定で参照し、`build.ps1` が必要な分だけ取得します（リポジトリにソースは含めません）
-- バージョン指定は `.\build.ps1 -Version 0.2.0`。クリーンビルドは `-Clean`、テスト省略は `-SkipTests`
+- クリーンビルドは `-Clean`、テスト省略は `-SkipTests`。バージョンは `VERSION` ファイルで管理し、更新は `tools\release.ps1` で行います（[docs/build.md](docs/build.md) 参照）
 - 詳細は [docs/build.md](docs/build.md) を参照してください
 
 ## ライセンス

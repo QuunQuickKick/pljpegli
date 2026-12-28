@@ -144,6 +144,17 @@ def main():
     outdir = os.path.join(WORK, "out")
     os.makedirs(outdir)
 
+    # --- Version reporting -------------------------------------------------
+    version_file = os.path.join(ROOT, "VERSION")
+    check(os.path.exists(version_file), "VERSION file missing")
+    expected_version = (
+        read_bytes(version_file).decode("utf-8").strip()
+        if os.path.exists(version_file) else ""
+    )
+    rc, out, err = run(["--version"])
+    check(rc == 0 and out.startswith(f"pljpegli {expected_version} "),
+          f"--version should report pljpegli {expected_version}: {out!r}")
+
     # --- Basic matrix of input formats ------------------------------------
     cases = [
         # file, expected mode, expected ICC substring, expect EXIF
