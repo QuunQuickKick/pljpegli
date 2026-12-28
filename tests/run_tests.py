@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import ctypes
 import io
 import os
 import shutil
@@ -154,6 +155,9 @@ def main():
     rc, out, err = run(["--version"])
     check(rc == 0 and out.startswith(f"pljpegli {expected_version} "),
           f"--version should report pljpegli {expected_version}: {out!r}")
+    rc, out, err = run(["--help"])
+    check(rc == 0 and "--no-progress" in out,
+          f"--help should document --no-progress: {out!r}")
 
     # --- Basic matrix of input formats ------------------------------------
     cases = [
@@ -324,6 +328,71 @@ def main():
     rc, _, err = run(["-o", ow, "--overwrite", src])
     check(rc == 0 and sorted(os.listdir(ow)) == names, "overwrite keeps single set of names")
 
+    # Existing output held open by another process (no delete sharing):
+    # overwrite retries briefly, then saves under the next -1, -2 ... name.
+    lock_dir = os.path.join(WORK, "locked")
+    os.makedirs(lock_dir)
+    rc, _, err = run(["-o", lock_dir, "--suffix", "_lk", src])
+    check(rc == 0, f"locked setup: rc={rc} {err}")
+    locked_out = os.path.join(lock_dir, "photo_srgb_8_lk.jpg")
+    check(os.path.exists(locked_out), "locked setup output missing")
+    if os.path.exists(locked_out):
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.CreateFileW.restype = ctypes.c_void_p
+        k32.CreateFileW.argtypes = [
+            ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_uint32,
+            ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p]
+        k32.CloseHandle.argtypes = [ctypes.c_void_p]
+        lock = k32.CreateFileW(locked_out, 0x80000000, 0x1, None, 3, 0, None)
+        check(lock not in (None, 0, 0xFFFFFFFFFFFFFFFF), "cannot open lock handle")
+        try:
+            rc, out, err = run(["-o", lock_dir, "--suffix", "_lk", src])
+            check(rc == 0, f"locked overwrite fallback: rc={rc} err={err!r}")
+            alt = os.path.join(lock_dir, "photo_srgb_8_lk-1.jpg")
+            check(os.path.exists(alt),
+                  f"locked overwrite should write -1 name: {os.listdir(lock_dir)}")
+            check("could not be replaced" in out,
+                  f"locked overwrite note missing: {out!r}")
+            check(os.path.exists(locked_out) and
+                  os.path.getsize(locked_out) > 0,
+                  "locked existing output must be left untouched")
+            check("->_lk-1.jpg" in out or "_lk-1.jpg" in out,
+                  f"progress should show the fallback name: {out!r}")
+            # A second run while the original is still locked must not
+            # overwrite -1; it moves on to -2.
+            rc, out2, err2 = run(["-o", lock_dir, "--suffix", "_lk", src])
+            check(rc == 0, f"second locked fallback: rc={rc} err={err2!r}")
+            alt2 = os.path.join(lock_dir, "photo_srgb_8_lk-2.jpg")
+            check(os.path.exists(alt2) and os.path.exists(alt),
+                  f"second locked fallback should write -2: {os.listdir(lock_dir)}")
+            check("->_lk-2.jpg" in out2 or "_lk-2.jpg" in out2,
+                  f"second note should show -2: {out2!r}")
+        finally:
+            k32.CloseHandle(lock)
+
+    # A read-only existing output also falls back to a unique name and is
+    # left untouched.
+    ro_dir = os.path.join(WORK, "readonly")
+    os.makedirs(ro_dir)
+    rc, _, err = run(["-o", ro_dir, "--suffix", "_ro", src])
+    check(rc == 0, f"readonly setup: rc={rc} {err}")
+    ro_base = os.path.join(ro_dir, "photo_srgb_8_ro.jpg")
+    check(os.path.exists(ro_base), "readonly setup output missing")
+    if os.path.exists(ro_base):
+        before = read_bytes(ro_base)
+        os.chmod(ro_base, 0o444)
+        try:
+            rc, out, err = run(["-o", ro_dir, "--suffix", "_ro", src])
+            check(rc == 0, f"readonly overwrite fallback: rc={rc} err={err!r}")
+            check(os.path.exists(os.path.join(ro_dir, "photo_srgb_8_ro-1.jpg")),
+                  f"readonly fallback should write -1: {os.listdir(ro_dir)}")
+            check(read_bytes(ro_base) == before,
+                  "readonly existing output must be left untouched")
+            check("could not be replaced" in out,
+                  f"readonly note missing: {out!r}")
+        finally:
+            os.chmod(ro_base, 0o666)
+
     # --- Options ------------------------------------------------------------
     opt = os.path.join(WORK, "opt")
     os.makedirs(opt)
@@ -362,7 +431,7 @@ def main():
         f.write(
             "quality=80\nchroma=420\nprogressive=1\nsuffix=_cfg\noutdir=cfgout\n"
             "overwrite=true\ndelete_temp=false\nkeep_exif=false\nkeep_xmp=false\n"
-            "log=false\n"
+            "log=false\nprogress=false\n"
         )
     cfg_in = os.path.join(exetest, "IMG_0010_DxO.tif")
     shutil.copyfile(os.path.join(DATA, "IMG_0001_openWith.tif"), cfg_in)
@@ -372,6 +441,7 @@ def main():
     check(os.path.exists(cfg_out), "ini outdir/suffix not applied")
     check(os.path.exists(cfg_in), "ini delete_temp=false not applied")
     check("xmp off" in out, f"ini keep_xmp=false should be reported: {out!r}")
+    check("config:" not in out, f"ini progress=false should parse cleanly: {out!r}")
     with Image.open(cfg_out) as im:
         check(chroma_of(im) == "420", f"ini chroma: {chroma_of(im)}")
         check(not im.info.get("exif"), "ini keep_exif=false not applied")
@@ -445,7 +515,39 @@ def main():
     rc, out, err = run(["-o", multi, "--suffix", "", os.path.join(DATA, "photo_srgb_8.tif"),
                         os.path.join(DATA, "photo_srgb_16.png"), os.path.join(DATA, "photo_srgb.jpg")])
     check(rc == 0, f"multi exit {rc} {err}")
-    check(len(os.listdir(multi)) == 3, f"multi outputs {os.listdir(multi)}")
+    check(sorted(os.listdir(multi)) == [
+        "photo_srgb.jpg", "photo_srgb_16.jpg", "photo_srgb_8.jpg"
+    ], f"multi outputs {os.listdir(multi)}")
+    check("\r" not in out.replace("\r\n", "\n"),
+          "redirected stdout must not contain progress bar characters")
+
+    # --no-progress is accepted and leaves redirected output unchanged.
+    multi_np = os.path.join(WORK, "multi_np")
+    os.makedirs(multi_np)
+    rc, out, err = run(["-o", multi_np, "--suffix", "_np", "--no-progress",
+                        "--no-exif", "--no-icc", "--no-xmp",
+                        os.path.join(DATA, "photo_srgb_8.tif"),
+                        os.path.join(DATA, "photo_srgb_16.png")])
+    check(rc == 0, f"--no-progress multi exit {rc} {err}")
+    check(sorted(os.listdir(multi_np)) == [
+        "photo_srgb_16_np.jpg", "photo_srgb_8_np.jpg"
+    ], f"--no-progress outputs {os.listdir(multi_np)}")
+    check("\r" not in out.replace("\r\n", "\n") and "config:" not in out,
+          f"--no-progress output should be plain: {out!r}")
+
+    # Detached (no console inherited) multi-file run: the progress-window path
+    # used when launched from PhotoLab must not block or break processing.
+    det = os.path.join(WORK, "detached")
+    os.makedirs(det)
+    p_det = subprocess.run(
+        [EXE, "-o", det, "--suffix", "_det", "--no-exif", "--no-icc",
+         "--no-xmp", os.path.join(DATA, "photo_srgb_8.tif"),
+         os.path.join(DATA, "photo_srgb_16.png")],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        creationflags=0x00000008)  # DETACHED_PROCESS
+    check(p_det.returncode == 0 and
+          sorted(os.listdir(det)) == ["photo_srgb_16_det.jpg", "photo_srgb_8_det.jpg"],
+          f"detached multi-file run failed: rc={p_det.returncode} {os.listdir(det)}")
 
     rc, out, err = run([os.path.join(WORK, "does_not_exist.tif")])
     check(rc == 1 and "file not found" in err, f"missing file: rc={rc} err={err!r}")

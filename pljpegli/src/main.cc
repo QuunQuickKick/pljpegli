@@ -31,6 +31,7 @@
 
 #include "common.h"
 #include "encode.h"
+#include "progress_window.h"
 #include "win_decode.h"
 
 // Declared here instead of including lib/jpegli/encode.h: jmorecfg.h defines
@@ -68,6 +69,7 @@ struct Config {
   bool delete_temp = true;
   bool log = true;
   bool gui_errors = true;
+  bool progress = true;
   bool quiet = false;
   bool verbose = false;
 };
@@ -79,6 +81,12 @@ struct Config {
 bool IsUsableHandle(HANDLE h) {
   return h != nullptr && h != INVALID_HANDLE_VALUE &&
          GetFileType(h) != FILE_TYPE_UNKNOWN;
+}
+
+bool IsRedirectedHandle(HANDLE h) {
+  if (!h) return false;
+  const DWORD type = GetFileType(h);
+  return type == FILE_TYPE_PIPE || type == FILE_TYPE_DISK;
 }
 
 void WriteHandle(HANDLE h, const std::wstring& s) {
@@ -126,34 +134,70 @@ class Output {
     h_err_ = GetStdHandle(STD_ERROR_HANDLE);
     if (!IsUsableHandle(h_out_)) h_out_ = nullptr;
     if (!IsUsableHandle(h_err_)) h_err_ = nullptr;
-    if (!h_out_ && !h_err_) {
-      if (AttachConsole(ATTACH_PARENT_PROCESS)) {
-        h_out_ = CreateFileW(L"CONOUT$", GENERIC_WRITE,
-                             FILE_SHARE_WRITE | FILE_SHARE_READ, nullptr,
-                             OPEN_EXISTING, 0, nullptr);
-        if (h_out_ == INVALID_HANDLE_VALUE) h_out_ = nullptr;
-        h_err_ = h_out_;
-      }
+    // Attach to the parent console whenever possible (also when stdout is
+    // redirected) so we can tell a terminal launch from a GUI launch such as
+    // DxO PhotoLab. If no console exists, a progress window is used instead.
+    if (GetConsoleWindow() == nullptr) AttachConsole(ATTACH_PARENT_PROCESS);
+    if (!h_out_ && !h_err_ && GetConsoleWindow() != nullptr) {
+      h_out_ = CreateFileW(L"CONOUT$", GENERIC_WRITE,
+                           FILE_SHARE_WRITE | FILE_SHARE_READ, nullptr,
+                           OPEN_EXISTING, 0, nullptr);
+      if (h_out_ == INVALID_HANDLE_VALUE) h_out_ = nullptr;
+      h_err_ = h_out_;
     }
     has_console_ = (h_out_ != nullptr || h_err_ != nullptr);
+    has_redirected_stdio_ =
+        IsRedirectedHandle(h_out_) || IsRedirectedHandle(h_err_);
+    DWORD out_mode = 0;
+    DWORD err_mode = 0;
+    h_out_is_console_ =
+        h_out_ != nullptr && GetConsoleMode(h_out_, &out_mode) != 0;
+    const bool err_is_console =
+        h_err_ != nullptr && GetConsoleMode(h_err_, &err_mode) != 0;
+    is_console_attached_ = (GetConsoleWindow() != nullptr) ||
+                           h_out_is_console_ || err_is_console;
     if (want_log) OpenLog();
   }
 
   bool has_console() const { return has_console_; }
+  bool is_console_attached() const { return is_console_attached_; }
+  bool has_redirected_stdio() const { return has_redirected_stdio_; }
+
+  // Simple file-level progress bar for 2 or more inputs on a real console.
+  // Nothing is written to the log file and nothing is shown when stdout is
+  // redirected or the process has no console (a progress window is used then).
+  void BeginProgress(int total) {
+    if (!h_out_is_console_ || total < 2) return;
+    progress_total_ = total;
+    DrawProgress(0);
+  }
+  void UpdateProgress(int done) {
+    if (!h_out_is_console_ || progress_total_ < 2) return;
+    DrawProgress(done);
+  }
+  void EndProgress() {
+    if (progress_total_ <= 0) return;
+    EraseProgress();
+    progress_total_ = 0;
+  }
 
   void Info(const std::wstring& msg) {
+    EraseProgress();
     if (h_out_) WriteHandle(h_out_, msg + L"\r\n");
     WriteLog(L"INFO  " + msg);
   }
   void Error(const std::wstring& msg) {
+    EraseProgress();
     if (h_err_) WriteHandle(h_err_, L"error: " + msg + L"\r\n");
     WriteLog(L"ERROR " + msg);
   }
   void Raw(const std::wstring& msg) {
+    EraseProgress();
     if (h_out_) WriteHandle(h_out_, msg);
   }
 
   void Close() {
+    EraseProgress();
     if (log_) {
       fclose(log_);
       log_ = nullptr;
@@ -161,6 +205,56 @@ class Output {
   }
 
  private:
+  void EraseProgress() {
+    if (!progress_visible_ || !h_out_) return;
+    std::wstring blank(progress_last_len_, L' ');
+    WriteHandle(h_out_, L"\r" + blank + L"\r");
+    progress_visible_ = false;
+    progress_last_len_ = 0;
+  }
+
+  void DrawProgress(int done) {
+    if (!h_out_is_console_ || progress_total_ < 2) return;
+    if (done < 0) done = 0;
+    if (done > progress_total_) done = progress_total_;
+    int digits = 1;
+    for (int t = progress_total_; t >= 10; t /= 10) ++digits;
+    int width = 80;
+    CONSOLE_SCREEN_BUFFER_INFO csbi;
+    if (GetConsoleScreenBufferInfo(h_out_, &csbi)) {
+      int w = (int)(csbi.srWindow.Right - csbi.srWindow.Left) + 1;
+      if (w > 0) width = w;
+    }
+    // Fixed characters: brackets, spaces, percent, parentheses and slashes.
+    int bar = width - (11 + digits * 2);
+    if (bar > 20) bar = 20;
+    if (bar < 4) {
+      EraseProgress();
+      return;
+    }
+    int filled = (int)(((long long)done * bar) / progress_total_);
+    if (filled > bar) filled = bar;
+    int percent =
+        (int)(((long long)done * 100 + progress_total_ / 2) / progress_total_);
+    wchar_t tail[64];
+    swprintf(tail, 64, L" %3d%% (%*d/%d)", percent, digits, done, progress_total_);
+    std::wstring line;
+    line.reserve((size_t)bar + 40);
+    line += L'[';
+    line.append((size_t)filled, L'#');
+    line.append((size_t)(bar - filled), L'-');
+    line += L']';
+    line += tail;
+    std::wstring out = L"\r" + line;
+    if (progress_last_len_ > line.size()) {
+      out.append(progress_last_len_ - line.size(), L' ');
+    }
+    out += L'\r';
+    WriteHandle(h_out_, out);
+    progress_visible_ = true;
+    if (line.size() > progress_last_len_) progress_last_len_ = line.size();
+  }
+
   void OpenLog() {
     try {
       wchar_t local[MAX_PATH];
@@ -198,6 +292,12 @@ class Output {
   HANDLE h_out_ = nullptr;
   HANDLE h_err_ = nullptr;
   bool has_console_ = false;
+  bool is_console_attached_ = false;
+  bool has_redirected_stdio_ = false;
+  bool h_out_is_console_ = false;
+  int progress_total_ = 0;
+  bool progress_visible_ = false;
+  size_t progress_last_len_ = 0;
   FILE* log_ = nullptr;
 };
 
@@ -337,6 +437,7 @@ void PrintHelp(Output* out) {
       L"      --quiet            Suppress per-file progress output\r\n"
       L"      --verbose          Print extra details\r\n"
       L"      --no-gui           Never show a message box on errors\r\n"
+      L"      --no-progress      Do not show progress output or the progress window\r\n"
       L"  -h, --help             Show this help\r\n"
       L"      --version          Show version information\r\n"
       L"\r\n"
@@ -527,6 +628,9 @@ bool LoadIni(const std::wstring& path, Config* cfg,
     } else if (key == L"gui_errors") {
       if (pl::ParseBool(value, &b)) cfg->gui_errors = b;
       else warnings->push_back(L"invalid boolean value for gui_errors: " + value);
+    } else if (key == L"progress") {
+      if (pl::ParseBool(value, &b)) cfg->progress = b;
+      else warnings->push_back(L"invalid boolean value for progress: " + value);
     } else if (key == L"suffix") {
       if (IsValidNameSuffix(value)) {
         cfg->suffix = value;
@@ -621,7 +725,7 @@ std::wstring ChooseOutputPath(const std::wstring& input, const Config& cfg) {
   return candidate;
 }
 
-enum class WriteResult { kOk, kExists, kError };
+enum class WriteResult { kOk, kExists, kBusy, kError };
 
 std::wstring RandomToken() {
   GUID g = {};
@@ -693,11 +797,35 @@ WriteResult WriteFileAtomic(const std::wstring& path,
   }
   DWORD flags = MOVEFILE_WRITE_THROUGH;
   if (overwrite) flags |= MOVEFILE_REPLACE_EXISTING;
-  if (!MoveFileExW(tmp.c_str(), path.c_str(), flags)) {
-    DWORD e = GetLastError();
+  DWORD e = 0;
+  bool moved = false;
+  // Retry briefly for transient locks (antivirus, indexer, sync client).
+  for (int attempt = 0; attempt < 4; ++attempt) {
+    if (MoveFileExW(tmp.c_str(), path.c_str(), flags)) {
+      moved = true;
+      break;
+    }
+    e = GetLastError();
+    const bool transient = (e == ERROR_ACCESS_DENIED ||
+                            e == ERROR_SHARING_VIOLATION ||
+                            e == ERROR_LOCK_VIOLATION);
+    if (!transient || attempt == 3) break;
+    Sleep(60);
+  }
+  if (!moved) {
     DeleteFileW(tmp.c_str());
     if (!overwrite && (e == ERROR_ALREADY_EXISTS || e == ERROR_FILE_EXISTS))
       return WriteResult::kExists;
+    const bool busy_error = (e == ERROR_ACCESS_DENIED ||
+                             e == ERROR_SHARING_VIOLATION ||
+                             e == ERROR_LOCK_VIOLATION);
+    const bool dest_exists =
+        GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
+    if (busy_error && dest_exists) {
+      // Another process may hold the existing output open without delete
+      // sharing (or it is read-only). Caller can fall back to a unique name.
+      return overwrite ? WriteResult::kBusy : WriteResult::kExists;
+    }
     *err = L"cannot move output file into place (error " +
            std::to_wstring(e) + L")";
     return WriteResult::kError;
@@ -766,6 +894,26 @@ bool ProcessFile(IWICImagingFactory* factory, const std::wstring& input,
   WriteResult wr = WriteResult::kError;
   if (cfg.overwrite) {
     wr = WriteFileAtomic(base, jpeg, true, &werr);
+    if (wr == WriteResult::kBusy) {
+      // The existing output file is in use or read-only and cannot be
+      // replaced. Keep the export working by choosing the next -1, -2, ...
+      // name instead of failing.
+      for (int n = 1; n < 10000; ++n) {
+        output = InsertCounter(base, n);
+        if (PathsEquivalent(input, output)) continue;
+        wr = WriteFileAtomic(output, jpeg, false, &werr);
+        if (wr != WriteResult::kExists) break;
+      }
+      if (wr == WriteResult::kExists) {
+        *error = L"cannot find a unique output file name for " + base;
+        return false;
+      }
+      if (wr == WriteResult::kOk) {
+        out->Info(L"note: " + fs::path(base).filename().wstring() +
+                  L" could not be replaced (in use or read-only); saved as " +
+                  fs::path(output).filename().wstring());
+      }
+    }
   } else {
     // No-overwrite: move without replacing and retry -1, -2, ... on collision.
     for (int n = 0; n < 10000; ++n) {
@@ -856,6 +1004,7 @@ struct CliOverrides {
   bool quiet = false;
   bool verbose = false;
   bool no_gui = false;
+  bool no_progress = false;
 };
 
 int Run(int argc, wchar_t** argv) {
@@ -995,6 +1144,8 @@ int Run(int argc, wchar_t** argv) {
       ov.verbose = true;
     } else if (a == L"--no-gui") {
       ov.no_gui = true;
+    } else if (a == L"--no-progress") {
+      ov.no_progress = true;
     } else {
       arg_errors.push_back(L"unknown option: " + a);
     }
@@ -1036,6 +1187,7 @@ int Run(int argc, wchar_t** argv) {
   if (ov.quiet) cfg.quiet = true;
   if (ov.verbose) cfg.verbose = true;
   if (ov.no_gui) cfg.gui_errors = false;
+  if (ov.no_progress) cfg.progress = false;
 
   Output out;
   out.Init(cfg.log);
@@ -1119,9 +1271,28 @@ int Run(int argc, wchar_t** argv) {
     out.Info(header);
   }
 
+  // Progress display:
+  //  - console available: one-line bar for 2 or more inputs (see Output)
+  //  - no console and stdout/stderr not redirected to pipes/files (e.g.
+  //    launched from PhotoLab): small topmost window, also for a single
+  //    input (animated bar). Redirected runs (pipes, files, CI) never
+  //    create the window.
+  const bool show_console_progress =
+      cfg.progress && !cfg.quiet && out.has_console() && inputs.size() >= 2;
+  const bool show_window_progress = cfg.progress && !cfg.quiet &&
+                                    !out.is_console_attached() &&
+                                    !out.has_redirected_stdio();
+  pl::ProgressWindow progress_window;
+  if (show_window_progress) {
+    progress_window.Start(std::wstring(kToolName) + L" " + kVersionW,
+                          inputs.size());
+  }
+  if (show_console_progress) out.BeginProgress((int)inputs.size());
   std::vector<std::wstring> failures;
   int ok_count = 0;
-  for (const auto& input : inputs) {
+  for (size_t idx = 0; idx < inputs.size(); ++idx) {
+    if (show_console_progress) out.UpdateProgress((int)idx);
+    const auto& input = inputs[idx];
     std::wstring err;
     bool ok = false;
     try {
@@ -1138,7 +1309,10 @@ int Run(int argc, wchar_t** argv) {
       failures.push_back(msg);
       out.Error(msg);
     }
+    if (show_window_progress) progress_window.Update(idx + 1);
   }
+  if (show_console_progress) out.EndProgress();
+  if (show_window_progress) progress_window.Close();
 
   factory.Reset();
   CoUninitialize();

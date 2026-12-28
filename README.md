@@ -14,6 +14,7 @@ Google の [jpegli](https://github.com/google/jpegli) を Windows x64 向けに�
 - 16bit TIFF / PNG を 16bit のまま jpegli に渡す（8bit に丸めない）
 - ICC プロファイルと EXIF（カメラ・レンズ・露出・撮影日時・GPS など）を保持
 - XMP を JPEG APP1 セグメントとして保持（TIFF タグ 700 / PNG iTXt / JPEG APP1 XMP、`--no-xmp` で無効化）
+- 進捗表示: ターミナルでは複数ファイル処理時に簡単な進捗バー、PhotoLab から起動された場合（コンソールなし）は小さな進捗ウィンドウを表示（`--no-progress` / `progress=false` で無効）
 - 静的リンクの x64 バイナリ（VC++ ランタイム不要）。本家ツール `cjpegli.exe` / `djpegli.exe` は非公式ビルドとして別 zip で配布
 
 ## ダウンロード

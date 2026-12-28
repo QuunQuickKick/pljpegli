@@ -3,10 +3,13 @@
 ## `pljpegli.exe` の処理フロー
 
 1. **起動・設定**
-   - GUI サブシステムの exe（`wWinMain`）。PhotoLab から起動してもコンソールウィンドウを出さない。ターミナルやリダイレクトから起動された場合は親のコンソール／標準出力へ進捗を書き出す。
+   - GUI サブシステムの exe（`wWinMain`）。PhotoLab から起動してもコンソールウィンドウを出さない。ターミナルから起動された場合は親のコンソールへ進捗を書き出し、リダイレクト時は進捗を表示しない。コンソールがなく、標準出力・標準エラーがパイプやファイルへリダイレクトされていない場合だけ進捗ウィンドウを表示する。
    - `CommandLineToArgvW` で引数を取得（PhotoLab は `"パス"` 形式で渡す）。
    - exe と同じフォルダの `pljpegli.ini` を読み込み、CLI 引数で上書きする。
    - ログは `%LOCALAPPDATA%\pljpegli\pljpegli.log` に追記（2MB で `.old` にローテーション）。コンソールがない状態でエラーになった場合はメッセージボックスを表示。
+   - **進捗表示**（`Output` クラスと `progress_window.cc`）: `progress=true` かつ `--quiet` でないとき、実行環境に応じて 2 通りを使い分ける。どちらもログファイルには書かず、`--no-progress` / `progress=false` で無効化できる。
+     - コンソールあり（`GetConsoleWindow() != nullptr`）: 入力が 2 件以上のとき、stdout が実コンソール（`GetConsoleMode` 成功）に限り `[####----]  50% ( 5/10)` 形式の 1 行を `\r` で上書き更新する（バー長は `GetConsoleScreenBufferInfo` の可視幅に合わせて 20 文字を上限に調整し、前回より短い文字列は空白で埋めて消す）。通常の出力（`Info` / `Error` / `Raw`）の直前と `Close()` 時にバー行を消去。`Output::Init` は stdout がリダイレクトされていても親コンソールへの `AttachConsole` を試み、コンソール起動かどうかの判定に使う。
+     - コンソールがなく、標準出力・標準エラーがパイプやファイルへリダイレクトされていない場合（`GetFileType` が `FILE_TYPE_PIPE` / `FILE_TYPE_DISK` でない。PhotoLab 起動時など）: `pl::ProgressWindow`（`progress_window.h/.cc`）が専用 UI スレッドで小さな最前面ウィンドウ（`WS_EX_TOPMOST | WS_EX_TOOLWINDOW`、タイトル `pljpegli <version>`、クライアント 340×68）を作成し、GDI で進捗バーと `% ( done / total )` を描画する。1 ファイルのみのときは 80ms タイマーで不定形バーをアニメーション表示（`Processing...`）。`Start()` はウィンドウの作成・表示完了まで最大 3 秒待ち、スレッド作成・ウィンドウ作成に失敗した場合は進捗表示なしで処理を続行する。進捗は 1 ファイル処理するごとに `Update(done)` で更新し、処理完了時に `WM_CLOSE` で閉じて UI スレッドを join する。ユーザーがウィンドウを閉じた場合も処理は継続する。
 2. **デコード（`win_decode.cc`）**
    - ファイル先頭のマジックバイトで形式（TIFF / PNG / JPEG / BMP / GIF）を判定。
    - WIC で 1 フレーム目を読み込み、ネイティブのピクセル形式から 8/16bit・RGB/グレーを判定して `24bppRGB` / `48bppRGB` / `8bppGray` / `16bppGray` に変換。
@@ -25,7 +28,9 @@
    - ICC があれば CICP 転送関数タグを調べて反映し、`jpegli_write_icc_profile`（APP2）で埋め込む。XMP は APP1（`http://ns.adobe.com/xap/1.0/\0` 29 バイト + XMP 本体、合計 65,533 バイトまで）を `jpegli_write_marker` で埋め込み、上限超過は警告してスキップする。EXIF は `jpegli_write_marker`（APP1）で埋め込む。マーカー順は ICC → XMP → EXIF。
 5. **書き込みと後片付け（`ProcessFile`）**
    - 出力先フォルダが無ければ作成。GUID ベースのランダムな一時名を `CREATE_NEW` で作成し、書き込み・`FlushFileBuffers` 後に `MoveFileExW` で本番ファイルへ移動（原子的置き換え）。
-   - `overwrite=false` の場合は置換なしで移動し、`ERROR_ALREADY_EXISTS` なら `-1`, `-2` … とリトライ。10000 個尽きたらエラー。
+   - `MoveFileExW` がアクセス拒否／共有違反／ロック違反で失敗した場合は 60ms 間隔で最大 4 回試行する（最大約 180ms。ウイルス対策・インデクサ・同期クライアント等の一時ロック対策）。
+   - `overwrite=false` の場合は置換なしで移動し、`ERROR_ALREADY_EXISTS`（および既存ファイルがロックされていて置換できない場合）は `-1`, `-2` … とリトライ。10000 個尽きたらエラー。
+   - `overwrite=true` でも、移動先の既存ファイルが他プロセスに開かれている・読み取り専用などで置き換えられない場合（対象ファイルが存在し、エラーがアクセス拒否／共有違反／ロック違反）は `WriteResult::kBusy` を返し、`ProcessFile` が `-1`, `-2` … の別名で保存して `note: <既存名> could not be replaced ...; saved as <別名>` を出力する。既存ファイルは変更しない。
    - 入力が中間ファイル（`temp_suffixes` 一致）で `delete_temp=true`、かつ入出力が同一ファイルでない場合に限り、書き込み成功後に元ファイルを削除。
    - 1 ファイルごとに「入力 → 出力、解像度、元形式、画質設定、サイズ、bpp、ICC/EXIF/XMP の有無（実際に埋め込まれたかの判定）、処理時間、temp removed」を出力。
 6. **エラー時の動作**
@@ -37,7 +42,7 @@
 | 項目 | 内容 |
 |---|---|
 | 入出力の同一判定 | `GetFullPathNameW` による正規化比較に加え、既存ファイルは `GetFileInformationByHandle` のボリュームシリアル＋ファイル ID で比較（ハードリンク・シンボリックリンク・`.` や相対パスの別表記に対応） |
-| 上書き | `--no-overwrite` は置換なし移動＋連番リトライ。`overwrite=true` でも入出力が同一ファイルになる場合は出力名を変える |
+| 上書き | `--no-overwrite` は置換なし移動＋連番リトライ。`overwrite=true` でも入出力が同一ファイルになる場合は出力名を変える。既存出力がロック／読み取り専用で置換できない場合は一時ロック用のリトライ後に `-1`, `-2` … の別名で保存する |
 | 一時ファイル | GUID ベースのランダム名を `CREATE_NEW` で作成（予測可能な名前・既存ファイルの切り詰めを回避） |
 | パス検証 | `suffix` にパス区切りや不正なファイル名文字を許可しない |
 | サイズ上限 | 画素バッファ 2GiB、ICC は JPEG の 255 マーカー上限（約 16MB）＋`acsp` 検証、XMP は読み込み 16 MiB・JPEG APP1 出力は 65,504 バイト（超過は警告スキップ）、EXIF 1 エントリ 60KB、PNG eXIf 65KB 超はスキップ |
@@ -60,7 +65,7 @@
 | skcms | BSD-3-Clause | –（未ビルド） | – |
 
 - `pljpegli.exe` は jpegli と highway、および Windows 標準の WIC／システム DLL のみに依存。
-- すべて x64・静的リンク（`/MT`）。`cjpegli.exe` / `djpegli.exe` は `KERNEL32.dll` のみ、`pljpegli.exe` は `KERNEL32` / `ole32` / `SHELL32` / `USER32` のみに依存。
+- すべて x64・静的リンク（`/MT`）。`cjpegli.exe` / `djpegli.exe` は `KERNEL32.dll` のみ、`pljpegli.exe` は `KERNEL32` / `ole32` / `SHELL32` / `USER32` / `GDI32` のみに依存。
 - ライセンス全文は `dist\licenses\`（メイン zip）／`dist-tools\licenses\`（jpegli-tools zip）と `THIRD_PARTY_NOTICES.md` を参照。
 - `cjpegli.exe` / `djpegli.exe` は本家 jpegli の非公式ビルドとして `jpegli-tools-<上流バージョン>-<コミット>-unofficial-windows-x64.zip` に分離して配布する。`pljpegli.exe` のメイン zip には含まれない。
 
