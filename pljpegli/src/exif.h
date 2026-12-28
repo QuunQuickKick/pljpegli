@@ -1,5 +1,5 @@
-// EXIF extraction (JPEG APP1 / PNG eXIf) and TIFF -> EXIF APP1 rebuilding
-// from WIC metadata.
+// EXIF / XMP metadata extraction (JPEG APP1, PNG eXIf/iTXt) and TIFF -> EXIF
+// APP1 rebuilding from WIC metadata.
 #pragma once
 
 #include <windows.h>
@@ -11,11 +11,39 @@
 
 namespace pl {
 
-// Returns the APP1 payload including the "Exif\0\0" prefix.
-bool ExtractExifFromJpegFile(const std::wstring& path,
-                             std::vector<uint8_t>* out);
-bool ExtractExifFromPngFile(const std::wstring& path,
-                            std::vector<uint8_t>* out);
+enum class XmpStatus {
+  kNone,      // no XMP metadata present
+  kOk,        // XMP stored in *out
+  kTooLarge,  // XMP present but larger than kMaxXmpBytes
+};
+
+// Single-pass extraction of EXIF (APP1 "Exif\0\0") and standard XMP (APP1
+// "http://ns.adobe.com/xap/1.0/\0") from a JPEG file. `exif` receives the
+// full APP1 payload including the "Exif\0\0" prefix; `xmp` receives the raw
+// XMP packet bytes. Extended XMP segments are detected and reported through
+// `warnings` but their payload is not kept.
+void ExtractMetadataFromJpegFile(const std::wstring& path,
+                                 std::vector<uint8_t>* exif,
+                                 std::vector<uint8_t>* xmp,
+                                 std::vector<std::string>* warnings);
+
+// Single-pass extraction of EXIF (eXIf chunk) and XMP (uncompressed iTXt
+// chunk with keyword "XML:com.adobe.xmp") from a PNG file. `exif` receives an
+// APP1 payload ("Exif\0\0" + TIFF). Compressed or oversized XMP is skipped
+// and reported through `warnings`.
+void ExtractMetadataFromPngFile(const std::wstring& path,
+                                std::vector<uint8_t>* exif,
+                                std::vector<uint8_t>* xmp,
+                                std::vector<std::string>* warnings);
+
+// Reads XMP from the TIFF tag 700 exposed by WIC ("/ifd/{ushort=700}").
+XmpStatus ExtractXmpFromTiffWic(IWICMetadataQueryReader* root,
+                                std::vector<uint8_t>* out);
+
+// Fallback for classic (non-BigTIFF) TIFF files: reads tag 700 directly from
+// IFD0. BigTIFF files are left to the WIC path above.
+XmpStatus ExtractXmpFromTiffFile(const std::wstring& path,
+                                 std::vector<uint8_t>* out);
 
 // Builds an APP1 payload ("Exif\0\0" + TIFF/EXIF) from the metadata of a TIFF
 // frame exposed by WIC. Returns false if nothing usable was found.

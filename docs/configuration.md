@@ -13,6 +13,7 @@
 | `adaptive_quantization` | `true` | 適応量子化。通常は有効のまま。 |
 | `keep_exif` | `true` | 元画像の EXIF を JPEG にコピー。 |
 | `keep_icc` | `true` | 元画像の ICC プロファイルをそのまま埋め込む。 |
+| `keep_xmp` | `true` | 元画像の XMP を JPEG APP1 セグメント（`http://ns.adobe.com/xap/1.0/\0` + XMP 本体）として埋め込む。XMP 本体 65,504 バイトまで。取得元は TIFF タグ 700、PNG の非圧縮 iTXt（`XML:com.adobe.xmp`）、JPEG の標準 APP1 XMP。圧縮 iTXt・Extended XMP・65,504 バイト超は警告してスキップ。BMP / GIF からは取得しない。 |
 | `outdir` | （空） | 出力先フォルダ。空 = 入力と同じフォルダ。環境変数（`%USERPROFILE%` など）展開可。相対パスは exe のフォルダ基準。存在しないフォルダは自動作成。 |
 | `suffix` | `_jpegli` | 出力名に付ける接尾辞。PhotoLab の中間ファイル接尾辞（`temp_suffixes`）は常に除去してから付与。空にすると `元名.jpg`。パス区切り（`\` `/`）やファイル名に使えない文字（`: * ? " < > |`）は指定不可（ini では警告して無視、CLI ではエラー）。 |
 | `temp_suffixes` | `_DxO, _openWith` | PhotoLab の中間ファイルと判定する接尾辞（カンマ・セミコロン・空白区切り、大文字小文字区別なし、長いものから照合）。ここに書いた一覧が既定値を置き換える。例: `temp_suffixes=_DxO, _openWith, _NewSuffix`。 |
@@ -47,12 +48,16 @@
 
 ## 制限事項・補足
 
-- 保持するメタデータは **ICC プロファイルと EXIF** です。XMP / IPTC はコピーしません（PhotoLab の TIFF に含まれていても出力 JPEG には入りません）。
+- 保持するメタデータは **ICC プロファイル・EXIF・XMP** です。IPTC / JUMBF / JPEG コメント / PNG テキストチャンクはコピーしません（PhotoLab の TIFF に含まれていても出力 JPEG には入りません）。
+- XMP の取得は、TIFF はタグ 700（WIC で取れなければクラシック TIFF の IFD0 を直接解析）、PNG は非圧縮 iTXt の `XML:com.adobe.xmp`、JPEG は標準 APP1 XMP のみです。PNG の圧縮 iTXt や JPEG の Extended XMP は警告を出してスキップします（Extended XMP がある場合は標準 XMP のみ保持）。BMP / GIF 入力には EXIF / XMP はありません（ICC は WIC が返す場合のみ保持）。
+- 出力 JPEG のマーカー順は ICC（APP2）→ XMP（APP1）→ EXIF（APP1）です。XMP 本体が 65,504 バイトを超える場合は APP1 に収まらないため警告を出してスキップします。
 - pljpegli は XYB モードには対応していません（通常の YCbCr JPEG のみ）。XYB が必要な場合は本家 `cjpegli.exe --xyb` を直接使ってください（ただし XYB を正しく表示できるデコーダは限られます）。
 - 色変換は行いません。出力 JPEG の色は PhotoLab のエクスポート設定（埋め込まれる ICC）に依存します。
 - JPEG を入力にすると再圧縮になります（非可逆）。PhotoLab からは TIFF または PNG を渡してください。
 - アルファチャンネル付きの PNG/TIFF は、アルファを合成せずに破棄して RGB としてエンコードします。
 - 65KB を超える EXIF（APP1 に収まらないもの）は埋め込まずスキップします。
+- メタデータの警告（`note:`）はコンソールと `%LOCALAPPDATA%\pljpegli\pljpegli.log` に記録されます。
+- 圧縮された PNG iTXt の XMP には対応していません（XMP 仕様は非圧縮 iTXt を前提としています）。
 - 260 文字を超える長いパスは未対応です（Windows の `longPathAware` 未対応）。
 - libjpeg-turbo は NASM なしでビルドしているため SIMD 無効です。これは `cjpegli.exe` の JPEG **入力デコード**のみに影響し、PNG 入力やエンコード性能には影響しません（`pljpegli.exe` は WIC でデコードします）。
 - Windows x64 のみ対応です（ARM64 は未対応）。

@@ -54,7 +54,8 @@ int LookupCicpTransferFunction(const std::vector<uint8_t>& icc) {
 }  // namespace
 
 bool EncodeJpegli(const DecodedImage& img, const EncodeOptions& opt,
-                  std::vector<uint8_t>* out, std::string* err) {
+                  std::vector<uint8_t>* out, std::string* err,
+                  std::vector<std::string>* warnings) {
   out->clear();
   if (img.width == 0 || img.height == 0 || img.pixels.empty()) {
     *err = "empty image";
@@ -139,6 +140,27 @@ bool EncodeJpegli(const DecodedImage& img, const EncodeOptions& opt,
       memcmp(img.icc.data() + 36, "acsp", 4) == 0) {
     jpegli_write_icc_profile(&cinfo, img.icc.data(),
                              (unsigned int)img.icc.size());
+  }
+  if (opt.keep_xmp && !img.xmp.empty()) {
+    if (img.xmp.size() <= kMaxJpegXmpBytes) {
+      // APP1 payload: "http://ns.adobe.com/xap/1.0/" including its terminating
+      // NUL (29 bytes) followed by the XMP packet. Total <= 65533 bytes.
+      static const char kXmpNamespace[] = "http://ns.adobe.com/xap/1.0/";
+      std::vector<uint8_t> payload;
+      payload.reserve(sizeof(kXmpNamespace) + img.xmp.size());
+      payload.insert(payload.end(), kXmpNamespace,
+                     kXmpNamespace + sizeof(kXmpNamespace));
+      payload.insert(payload.end(), img.xmp.begin(), img.xmp.end());
+      jpegli_write_marker(&cinfo, JPEG_APP0 + 1, payload.data(),
+                          (unsigned int)payload.size());
+    } else if (warnings) {
+      char buf[160];
+      snprintf(buf, sizeof(buf),
+               "XMP data is too large for a JPEG APP1 segment (%zu bytes, "
+               "limit %zu); skipped",
+               img.xmp.size(), kMaxJpegXmpBytes);
+      warnings->push_back(buf);
+    }
   }
   if (opt.keep_exif && img.exif.size() >= 6 && img.exif.size() <= 65533) {
     jpegli_write_marker(&cinfo, JPEG_APP0 + 1, img.exif.data(),

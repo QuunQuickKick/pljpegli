@@ -18,6 +18,10 @@ from PIL import Image, ImageCms
 import numpy as np
 import tifffile
 
+import make_testdata
+
+XMP = make_testdata.synthetic_xmp()
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(ROOT, "tests", "data")
 WORK = os.path.join(ROOT, "tests", "work")
@@ -60,6 +64,63 @@ def profile_desc(icc):
         return "?"
 
 
+def read_bytes(path):
+    with open(path, "rb") as f:
+        return f.read()
+
+
+def jpeg_segments(path):
+    """Returns [(marker, payload_bytes), ...] for JPEG marker segments."""
+    data = read_bytes(path)
+    segs = []
+    if len(data) < 4 or data[0] != 0xFF or data[1] != 0xD8:
+        return segs
+    pos = 2
+    while pos + 4 <= len(data):
+        if data[pos] != 0xFF:
+            pos += 1
+            continue
+        while pos < len(data) and data[pos] == 0xFF:
+            pos += 1
+        if pos >= len(data):
+            break
+        marker = data[pos]
+        pos += 1
+        if marker in (0x00, 0x01, 0xD8) or 0xD0 <= marker <= 0xD7:
+            continue
+        if marker in (0xD9, 0xDA):
+            break
+        if pos + 2 > len(data):
+            break
+        length = (data[pos] << 8) | data[pos + 1]
+        if length < 2 or pos + length > len(data):
+            break
+        segs.append((marker, data[pos + 2:pos + length]))
+        pos += length
+    return segs
+
+
+def jpeg_xmp(path):
+    prefix = b"http://ns.adobe.com/xap/1.0/\x00"
+    for marker, payload in jpeg_segments(path):
+        if marker == 0xE1 and payload.startswith(prefix):
+            return payload[len(prefix):]
+    return b""
+
+
+def jpeg_app1_order(path):
+    """Returns 'xmp', 'exif' entries in the order the APP1 segments appear."""
+    order = []
+    for marker, payload in jpeg_segments(path):
+        if marker != 0xE1:
+            continue
+        if payload.startswith(b"http://ns.adobe.com/xap/1.0/\x00"):
+            order.append("xmp")
+        elif payload.startswith(b"Exif\x00\x00"):
+            order.append("exif")
+    return order
+
+
 def chroma_of(im):
     # im.layer: [(id, h, v, qtable), ...]; luma sampling factors (1,1)=444,
     # (1,2)=440, (2,1)=422, (2,2)=420.
@@ -93,7 +154,11 @@ def main():
         ("photo_noicc_16.tif", "RGB", "", True),
         ("gray_16.tif", "L", "sRGB", True),
         ("photo_widegamut_16.tif", "RGB", "Test Wide Gamut RGB", True),
+        # Pixel-only input formats: no EXIF/XMP/ICC metadata.
+        ("photo_srgb_8.bmp", "RGB", "", False),
+        ("photo_srgb_8.gif", "RGB", "", False),
     ]
+    pixel_only = ("photo_srgb_8.bmp", "photo_srgb_8.gif")
     for name, mode, icc_sub, want_exif in cases:
         src = os.path.join(DATA, name)
         stem = os.path.splitext(name)[0]
@@ -103,6 +168,7 @@ def main():
         if not os.path.exists(dst):
             check(False, f"{name}: output {dst} missing")
             continue
+        want_xmp = name != "photo_rgba_8.png" and name not in pixel_only
         with Image.open(dst) as im, Image.open(src) as s:
             check(im.size == s.size, f"{name}: size {im.size} != {s.size}")
             check(im.mode == mode, f"{name}: mode {im.mode} != {mode}")
@@ -111,6 +177,16 @@ def main():
             check(icc_sub in desc, f"{name}: ICC {desc!r} lacks {icc_sub!r}")
             exif = im.info.get("exif") or b""
             check(bool(exif) == want_exif, f"{name}: exif presence {bool(exif)} != {want_exif}")
+            xmp = jpeg_xmp(dst)
+            check(xmp == (XMP if want_xmp else b""),
+                  f"{name}: XMP mismatch ({len(xmp)} bytes, expected "
+                  f"{len(XMP) if want_xmp else 0})")
+            check(("XMP yes" if want_xmp else "XMP no") in out,
+                  f"{name}: progress XMP flag incorrect: {out!r}")
+            if name == "photo_srgb_16.tif":
+                order = jpeg_app1_order(dst)
+                check(order[:2] == ["xmp", "exif"],
+                      f"APP1 marker order should be XMP then EXIF: {order}")
             if want_exif and name not in ("photo_noicc_16.tif", "gray_16.tif"):
                 ex = im.getexif()
                 dto = ex.get_ifd(0x8769).get(36867)
@@ -234,17 +310,31 @@ def main():
     opt = os.path.join(WORK, "opt")
     os.makedirs(opt)
     rc, out, err = run(["-o", opt, "--suffix", "", "-q", "85", "--chroma", "420",
-                        "-p", "0", "--no-exif", "--no-icc", src])
+                        "-p", "0", "--no-exif", "--no-icc", "--no-xmp", src])
     check(rc == 0, f"options: exit {rc} {err}")
-    with Image.open(os.path.join(opt, "photo_srgb_8.jpg")) as im:
+    p_opt = os.path.join(opt, "photo_srgb_8.jpg")
+    with Image.open(p_opt) as im:
         check(chroma_of(im) == "420", f"chroma option: {chroma_of(im)}")
         check(im.info.get("progressive") is None or im.info.get("progressive") == 0,
               "progressive 0 should be sequential")
         check(not im.info.get("icc_profile"), "--no-icc should drop ICC")
         check(not im.info.get("exif"), "--no-exif should drop EXIF")
+        check(jpeg_xmp(p_opt) == b"", "--no-xmp should drop XMP")
+    check("EXIF no" in out and "XMP no" in out and "ICC no" in out,
+          f"progress should report metadata skipped: {out!r}")
+    # --no-xmp alone keeps ICC and EXIF.
+    rc, out, err = run(["-o", opt, "--suffix", "_nx", "--no-xmp", src])
+    p_nx = os.path.join(opt, "photo_srgb_8_nx.jpg")
+    check(rc == 0 and os.path.exists(p_nx), f"--no-xmp alone: rc={rc} {err}")
+    if os.path.exists(p_nx):
+        with Image.open(p_nx) as im:
+            check(not jpeg_xmp(p_nx) and (im.info.get("exif") or b"") and
+                  (im.info.get("icc_profile") or b""),
+                  "--no-xmp should drop only XMP")
+        check("XMP no" in out, f"--no-xmp should be reflected in log: {out!r}")
     rc, out, err = run(["-o", opt, "--suffix", "_d", "-d", "0.5", src])
     check(rc == 0 and os.path.getsize(os.path.join(opt, "photo_srgb_8_d.jpg")) >
-          os.path.getsize(os.path.join(opt, "photo_srgb_8.jpg")), "distance 0.5 larger than q85")
+          os.path.getsize(p_opt), "distance 0.5 larger than q85")
 
     # --- Config file next to the exe ---------------------------------------
     exetest = os.path.join(WORK, "exetest")
@@ -253,7 +343,8 @@ def main():
     with open(os.path.join(exetest, "pljpegli.ini"), "w", encoding="utf-8") as f:
         f.write(
             "quality=80\nchroma=420\nprogressive=1\nsuffix=_cfg\noutdir=cfgout\n"
-            "overwrite=true\ndelete_temp=false\nkeep_exif=false\nlog=false\n"
+            "overwrite=true\ndelete_temp=false\nkeep_exif=false\nkeep_xmp=false\n"
+            "log=false\n"
         )
     cfg_in = os.path.join(exetest, "IMG_0010_DxO.tif")
     shutil.copyfile(os.path.join(DATA, "IMG_0001_openWith.tif"), cfg_in)
@@ -262,15 +353,29 @@ def main():
     check(rc == 0, f"ini run exit {rc} {err}")
     check(os.path.exists(cfg_out), "ini outdir/suffix not applied")
     check(os.path.exists(cfg_in), "ini delete_temp=false not applied")
+    check("xmp off" in out, f"ini keep_xmp=false should be reported: {out!r}")
     with Image.open(cfg_out) as im:
         check(chroma_of(im) == "420", f"ini chroma: {chroma_of(im)}")
         check(not im.info.get("exif"), "ini keep_exif=false not applied")
+        check(jpeg_xmp(cfg_out) == b"", "ini keep_xmp=false not applied")
+        check(bool(im.info.get("icc_profile")), "ini keep_icc default should keep ICC")
     # CLI overrides ini
     rc, out, err = run(["--chroma", "444", "-d", "1.0", cfg_in],
                        exe=os.path.join(exetest, "pljpegli.exe"))
     check(rc == 0, f"ini+cli exit {rc} {err}")
     with Image.open(cfg_out) as im:
         check(chroma_of(im) == "444", f"CLI chroma override failed: {chroma_of(im)}")
+
+    # Shipped default ini parses without warnings.
+    shipped = os.path.join(WORK, "shipped")
+    os.makedirs(shipped)
+    p_shipped = os.path.join(shipped, "photo_srgb_8_ini.jpg")
+    rc, out, err = run(["--quiet", "--keep-temp", "-o", shipped, "--suffix", "_ini",
+                        "--config", INI, os.path.join(DATA, "photo_srgb_8.tif")])
+    check(rc == 0 and os.path.exists(p_shipped), f"shipped ini: rc={rc} {err}")
+    check("config:" not in out, f"shipped ini should have no warnings: {out!r}")
+    if os.path.exists(p_shipped):
+        check(jpeg_xmp(p_shipped) == XMP, "shipped ini default should keep XMP")
 
     # --- Custom intermediate suffix via ini and CLI ------------------------
     custom = os.path.join(WORK, "custom")
@@ -427,6 +532,91 @@ def main():
     check(mae16 < mae8 and not np.array_equal(a16, a8),
           f"16-bit path should beat 8-bit on a 16-bit gradient (mae16={mae16:.3f}, mae8={mae8:.3f})")
     print(f"ok  16-bit precision: MAE 16-bit={mae16:.3f} vs 8-bit={mae8:.3f}")
+
+    # --- XMP metadata handling across formats -------------------------------
+    xmpdir = os.path.join(WORK, "xmp")
+    os.makedirs(xmpdir)
+
+    # (a) PNG with XMP only (no EXIF, no ICC)
+    xmp_only_png = os.path.join(xmpdir, "xmp_only.png")
+    Image.fromarray(np.zeros((48, 64, 3), np.uint8), "RGB").save(xmp_only_png)
+    make_testdata.inject_png_itxt(xmp_only_png, "XML:com.adobe.xmp", XMP)
+    rc, out, err = run(["-o", xmpdir, "--suffix", "_only", xmp_only_png])
+    p = os.path.join(xmpdir, "xmp_only_only.jpg")
+    check(rc == 0 and os.path.exists(p), f"XMP-only PNG: rc={rc} {err}")
+    if os.path.exists(p):
+        with Image.open(p) as im:
+            check(jpeg_xmp(p) == XMP, "XMP-only PNG should carry XMP")
+            check(not im.info.get("exif"), "XMP-only PNG should not gain EXIF")
+            check(not im.info.get("icc_profile"), "XMP-only PNG should not gain ICC")
+        check("XMP yes" in out and "EXIF no" in out, f"XMP-only log: {out!r}")
+
+    # (b) PNG with compressed iTXt XMP: warning, XMP skipped
+    comp_png = os.path.join(xmpdir, "xmp_compressed.png")
+    Image.fromarray(np.zeros((48, 64, 3), np.uint8), "RGB").save(comp_png)
+    make_testdata.inject_png_itxt(comp_png, "XML:com.adobe.xmp", XMP,
+                                  compressed=True)
+    rc, out, err = run(["-o", xmpdir, "--suffix", "_comp", comp_png])
+    p = os.path.join(xmpdir, "xmp_compressed_comp.jpg")
+    check(rc == 0 and os.path.exists(p), f"compressed PNG XMP: rc={rc} {err}")
+    check("compressed PNG iTXt XMP is not supported" in out,
+          f"compressed XMP warning missing: {out!r}")
+    if os.path.exists(p):
+        check(jpeg_xmp(p) == b"", "compressed PNG XMP should be skipped")
+        check("XMP no" in out, f"compressed XMP log should be XMP no: {out!r}")
+        with Image.open(p) as im:
+            check(im.size == (64, 48), "compressed XMP output size")
+
+    # (c) Large XMP (> 64 KB): pljpegli warns and skips it
+    big_xmp = (b'<x:xmpmeta xmlns:x="adobe:ns:meta/">' +
+               (b"<!-- padding -->" * 4200) + b"</x:xmpmeta>")
+    check(len(big_xmp) > 65504, "test XMP should exceed the JPEG APP1 limit")
+    big_png = os.path.join(xmpdir, "xmp_big.png")
+    make_testdata.write_png16(big_png, np.zeros((48, 64, 3), np.uint8), b"", b"",
+                              big_xmp)
+    rc, out, err = run(["-o", xmpdir, "--suffix", "_big", big_png])
+    p = os.path.join(xmpdir, "xmp_big_big.jpg")
+    check(rc == 0 and os.path.exists(p), f"large XMP: rc={rc} {err}")
+    check("XMP data is too large for a JPEG APP1 segment" in out,
+          f"large XMP warning missing: {out!r}")
+    if os.path.exists(p):
+        check(jpeg_xmp(p) == b"", "oversized XMP should be skipped in JPEG output")
+        check("XMP no" in out, f"large XMP log should be XMP no: {out!r}")
+        with Image.open(p) as im:
+            check(im.size == (64, 48), "large XMP output should still be encoded")
+
+    # (d) JPEG with an Extended XMP segment: warning, main XMP kept
+    ext_jpg = os.path.join(xmpdir, "xmp_extended.jpg")
+    shutil.copyfile(os.path.join(DATA, "photo_srgb.jpg"), ext_jpg)
+    ext_payload = (b"http://ns.adobe.com/xmp/extension/\x00" + b"0" * 32 +
+                   struct.pack(">II", len(XMP), 0) + XMP)
+    ext_seg = b"\xff\xe1" + struct.pack(">H", len(ext_payload) + 2) + ext_payload
+    jb = read_bytes(ext_jpg)
+    with open(ext_jpg, "wb") as f:
+        f.write(jb[:2] + ext_seg + jb[2:])
+    rc, out, err = run(["-o", xmpdir, "--suffix", "_ext", ext_jpg])
+    p = os.path.join(xmpdir, "xmp_extended_ext.jpg")
+    check(rc == 0 and os.path.exists(p), f"Extended XMP JPEG: rc={rc} {err}")
+    check("Extended XMP is not supported; only the main XMP packet was kept" in out,
+          f"Extended XMP warning missing: {out!r}")
+    if os.path.exists(p):
+        check(jpeg_xmp(p) == XMP, "Extended XMP JPEG should keep the main XMP")
+        with Image.open(p) as im:
+            check((im.info.get("exif") or b"") != b"",
+                  "Extended XMP JPEG should keep EXIF")
+
+    # (e) Big-endian TIFF with tag 700 XMP
+    be_tif = os.path.join(xmpdir, "xmp_be.tif")
+    be_rgb = np.zeros((32, 48, 3), dtype=np.uint8)
+    be_rgb[..., 0] = 200
+    tifffile.imwrite(be_tif, be_rgb, photometric="rgb", byteorder=">",
+                     extratags=[(700, "B", len(XMP), XMP, True)])
+    rc, out, err = run(["-o", xmpdir, "--suffix", "_be", be_tif])
+    p = os.path.join(xmpdir, "xmp_be_be.jpg")
+    check(rc == 0 and os.path.exists(p), f"big-endian TIFF XMP: rc={rc} {err}")
+    if os.path.exists(p):
+        check(jpeg_xmp(p) == XMP,
+              f"big-endian TIFF XMP mismatch ({len(jpeg_xmp(p))} bytes)")
 
     # --- Log file ----------------------------------------------------------
     logp = os.path.join(os.environ.get("LOCALAPPDATA", ""), "pljpegli", "pljpegli.log")

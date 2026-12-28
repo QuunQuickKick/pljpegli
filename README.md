@@ -1,18 +1,19 @@
 # pljpegli
 
-Google の [jpegli](https://github.com/google/jpegli) を Windows x64 向けにビルドし、DxO PhotoLab 9 の「アプリケーションへエクスポート」から使えるようにした非公式ツールです。TIFF（8/16bit）を Windows 標準の WIC で読み、ICC プロファイルと EXIF を保持したまま jpegli で JPEG にエンコードします。
+Google の [jpegli](https://github.com/google/jpegli) を Windows x64 向けにビルドし、DxO PhotoLab 9 の「アプリケーションへエクスポート」から使えるようにした非公式ツールです。TIFF（8/16bit）を Windows 標準の WIC で読み、ICC プロファイル・EXIF・XMP を保持したまま jpegli で JPEG にエンコードします。
 
 > **非公式プロジェクトについて**
 > 本プロジェクトは Google や DxO Labs とは無関係の非公式ツールであり、提携・承認・スポンサー関係はありません。
 > DxO および PhotoLab は DxO Labs の商標、Google および jpegli は Google LLC の商標またはプロジェクトです。
 
-**バージョン: 0.1.0（初期プレビュー）** ／ Windows 10・11 x64 ／ ライセンス: BSD-3-Clause
+**バージョン: 0.2.0** ／ Windows 10・11 x64 ／ ライセンス: BSD-3-Clause
 
 ## 特徴
 
 - PhotoLab 9 の中間ファイル（`元名_DxO.tif`、`元名_openWith.tif`）を自動処理し、`元名_jpegli.jpg` を生成して中間 TIFF を削除
 - 16bit TIFF / PNG を 16bit のまま jpegli に渡す（8bit に丸めない）
 - ICC プロファイルと EXIF（カメラ・レンズ・露出・撮影日時・GPS など）を保持
+- XMP を JPEG APP1 セグメントとして保持（TIFF タグ 700 / PNG iTXt / JPEG APP1 XMP、`--no-xmp` で無効化）
 - 静的リンクの x64 バイナリ（VC++ ランタイム不要）。本家ツール `cjpegli.exe` / `djpegli.exe` は非公式ビルドとして別 zip で配布
 
 ## ダウンロード
@@ -73,7 +74,7 @@ python -m venv .venv
 
 - 必要なもの: Windows 10/11 x64、Visual Studio 2022 Build Tools（C++ x64、CMake、Ninja）、Git、PowerShell 5.1+、テスト用に Python 3
 - `jpegli` はサブモジュールとして commit 固定で参照し、`build.ps1` が必要な分だけ取得します（リポジトリにソースは含めません）
-- バージョン指定は `.\build.ps1 -Version 0.1.0`。クリーンビルドは `-Clean`、テスト省略は `-SkipTests`
+- バージョン指定は `.\build.ps1 -Version 0.2.0`。クリーンビルドは `-Clean`、テスト省略は `-SkipTests`
 - 詳細は [docs/build.md](docs/build.md) を参照してください
 
 ## ライセンス

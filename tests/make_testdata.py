@@ -220,9 +220,70 @@ def inject_exif_into_tiff(path, exif_bytes):
         f.write(out)
 
 
-def tiff_extratags():
+def synthetic_xmp():
+    """Return a small synthetic XMP packet (UTF-8 XML)."""
+    return (
+        '<?xpacket begin="\ufeff" id="W5M0MpCehiHzreSzNTczkc9d"?>\n'
+        '<x:xmpmeta xmlns:x="adobe:ns:meta/">\n'
+        ' <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">\n'
+        '  <rdf:Description rdf:about=""\n'
+        '    xmlns:dc="http://purl.org/dc/elements/1.1/"\n'
+        '    xmlns:xmp="http://ns.adobe.com/xap/1.0/">\n'
+        '   <dc:title><rdf:Alt><rdf:li xml:lang="x-default">Test XMP Title</rdf:li></rdf:Alt></dc:title>\n'
+        '   <dc:creator><rdf:Seq><rdf:li>Test Author</rdf:li></rdf:Seq></dc:creator>\n'
+        '   <xmp:CreatorTool>make_testdata.py</xmp:CreatorTool>\n'
+        '  </rdf:Description>\n'
+        ' </rdf:RDF>\n'
+        '</x:xmpmeta>\n'
+        '<?xpacket end="w"?>'
+    ).encode("utf-8")
+
+
+def inject_jpeg_app1_xmp(path, xmp):
+    """Insert a standard XMP APP1 segment right after SOI (before APP0/Exif)."""
+    data = open(path, "rb").read()
+    if not data.startswith(b"\xff\xd8"):
+        return
+    payload = b"http://ns.adobe.com/xap/1.0/\x00" + xmp
+    if len(payload) + 2 > 0xFFFF:
+        raise ValueError("XMP packet too large for a JPEG APP1 segment")
+    seg = b"\xff\xe1" + struct.pack(">H", len(payload) + 2) + payload
+    with open(path, "wb") as f:
+        f.write(data[:2] + seg + data[2:])
+
+
+def make_itxt_chunk(keyword, text, compressed=False):
+    kw = keyword.encode("ascii")
+    flag = 1 if compressed else 0
+    payload = zlib.compress(text, 9) if compressed else text
+    body = kw + b"\x00" + bytes([flag]) + b"\x00" + b"\x00" + b"\x00" + payload
+    return (
+        struct.pack(">I", len(body))
+        + b"iTXt"
+        + body
+        + struct.pack(">I", zlib.crc32(b"iTXt" + body) & 0xFFFFFFFF)
+    )
+
+
+def inject_png_itxt(path, keyword, text, compressed=False):
+    """Insert an iTXt chunk before the first IDAT chunk of a PNG file."""
+    data = open(path, "rb").read()
+    if not data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return
+    pos = 8
+    while pos + 12 <= len(data):
+        n = struct.unpack(">I", data[pos:pos + 4])[0]
+        if data[pos + 4:pos + 8] == b"IDAT":
+            break
+        pos += 12 + n
+    chunk = make_itxt_chunk(keyword, text, compressed)
+    with open(path, "wb") as f:
+        f.write(data[:pos] + chunk + data[pos:])
+
+
+def tiff_extratags(xmp=None):
     """Common IFD0 tags a photo editor's 16-bit TIFF export would carry."""
-    return [
+    tags = [
         (271, "s", 0, "TestMake", True),
         (272, "s", 0, "TestModel", True),
         (274, "H", 1, 1, True),
@@ -230,10 +291,13 @@ def tiff_extratags():
         (315, "s", 0, "Test Photographer", True),
         (33432, "s", 0, "Copyright Test", True),
     ]
+    if xmp:
+        tags.append((700, "B", len(xmp), xmp, True))  # XMLPacket
+    return tags
 
 
-def write_png16(path, rgb8, icc, exif):
-    """Write a 16-bit RGB PNG with iCCP and eXIf chunks (stdlib only)."""
+def write_png16(path, rgb8, icc, exif, xmp=None):
+    """Write a 16-bit RGB PNG with iCCP, eXIf and iTXt chunks (stdlib only)."""
     rgb16 = (rgb8.astype(np.uint16) * 257).astype(">u2")
     h, w, _ = rgb16.shape
     raw = b"".join(b"\x00" + rgb16[y].tobytes() for y in range(h))
@@ -255,6 +319,8 @@ def write_png16(path, rgb8, icc, exif):
         if payload.startswith(b"Exif\x00\x00"):
             payload = payload[6:]
         out += chunk(b"eXIf", payload)
+    if xmp:
+        out += make_itxt_chunk("XML:com.adobe.xmp", xmp)
     out += chunk(b"IDAT", zlib.compress(raw, 6))
     out += chunk(b"IEND", b"")
     with open(path, "wb") as f:
@@ -345,26 +411,37 @@ def main():
     os.makedirs(out_dir, exist_ok=True)
 
     rgb8, icc, exif = load_source(args.samples)
+    xmp = synthetic_xmp()
     rgb16 = (rgb8.astype(np.uint16) * 257).astype(np.uint16)
     h, w, _ = rgb8.shape
-    print("base image:", w, "x", h, "ICC", len(icc), "bytes, EXIF", len(exif), "bytes")
+    print("base image:", w, "x", h, "ICC", len(icc), "bytes, EXIF", len(exif),
+          "bytes, XMP", len(xmp), "bytes")
 
     # --- JPEG / PNG inputs -------------------------------------------------
+    jpg_path = os.path.join(out_dir, "photo_srgb.jpg")
     Image.fromarray(rgb8, "RGB").save(
-        os.path.join(out_dir, "photo_srgb.jpg"),
+        jpg_path,
         quality=95,
         subsampling=0,
         icc_profile=icc,
         exif=exif,
     )
+    inject_jpeg_app1_xmp(jpg_path, xmp)
+    png8_path = os.path.join(out_dir, "photo_srgb_8.png")
     Image.fromarray(rgb8, "RGB").save(
-        os.path.join(out_dir, "photo_srgb_8.png"), icc_profile=icc, exif=exif
+        png8_path, icc_profile=icc, exif=exif
     )
-    write_png16(os.path.join(out_dir, "photo_srgb_16.png"), rgb8, icc, exif)
+    inject_png_itxt(png8_path, "XML:com.adobe.xmp", xmp)
+    write_png16(os.path.join(out_dir, "photo_srgb_16.png"), rgb8, icc, exif, xmp)
 
-    # RGBA PNG (alpha should be dropped / ignored by the encoder).
+    # RGBA PNG (alpha should be dropped / ignored by the encoder; no metadata).
     rgba = np.dstack([rgb8, np.full((h, w), 255, np.uint8)])
     Image.fromarray(rgba, "RGBA").save(os.path.join(out_dir, "photo_rgba_8.png"))
+
+    # Small BMP and GIF inputs (pixel-only formats without EXIF/XMP).
+    small = Image.fromarray(rgb8[::6, ::6], "RGB")
+    small.save(os.path.join(out_dir, "photo_srgb_8.bmp"))
+    small.save(os.path.join(out_dir, "photo_srgb_8.gif"))
 
     # --- TIFF inputs -------------------------------------------------------
     tifffile.imwrite(
@@ -374,7 +451,7 @@ def main():
         iccprofile=icc,
         compression=None,
         software="Test Exporter",
-        extratags=tiff_extratags(),
+        extratags=tiff_extratags(xmp),
     )
     inject_exif_into_tiff(os.path.join(out_dir, "photo_srgb_8.tif"), exif)
     for comp, name in [
@@ -392,7 +469,7 @@ def main():
             iccprofile=icc,
             compression=comp,
             software="Test Exporter",
-            extratags=tiff_extratags(),
+            extratags=tiff_extratags(xmp),
         )
         inject_exif_into_tiff(path, exif)
         print("wrote", name, os.path.getsize(path))
@@ -406,13 +483,16 @@ def main():
         iccprofile=icc,
         compression=None,
         software="Test Exporter",
-        extratags=tiff_extratags(),
+        extratags=tiff_extratags(xmp),
     )
     inject_exif_into_tiff(path, exif)
 
-    # No-ICC 16-bit TIFF and 16-bit grayscale TIFF.
+    # No-ICC 16-bit TIFF (XMP only, no EXIF/ICC) and 16-bit grayscale TIFF.
     tifffile.imwrite(
-        os.path.join(out_dir, "photo_noicc_16.tif"), rgb16, photometric="rgb"
+        os.path.join(out_dir, "photo_noicc_16.tif"),
+        rgb16,
+        photometric="rgb",
+        extratags=[(700, "B", len(xmp), xmp, True)],
     )
     gray16 = (rgb8[..., 0].astype(np.uint16) * 257).astype(np.uint16)
     tifffile.imwrite(
@@ -420,6 +500,7 @@ def main():
         gray16,
         photometric="minisblack",
         iccprofile=icc,
+        extratags=[(700, "B", len(xmp), xmp, True)],
     )
 
     # Wide-gamut 16-bit TIFF with a synthetic, freely generated ICC profile
@@ -435,7 +516,7 @@ def main():
         iccprofile=wide_icc,
         compression=None,
         software="Test Exporter",
-        extratags=tiff_extratags(),
+        extratags=tiff_extratags(xmp),
     )
     inject_exif_into_tiff(path, exif)
     print("wrote", os.path.basename(path), "ICC", len(wide_icc), "bytes")

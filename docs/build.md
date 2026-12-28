@@ -21,8 +21,8 @@ python -m venv .venv
 # サブモジュール初期化〜ビルド〜dist 作成〜テストまで自動
 .\build.ps1
 
-# バージョンを指定してビルド（0.1.0 / v0.1.0 のどちらでも可）
-.\build.ps1 -Version 0.1.0
+# バージョンを指定してビルド（0.2.0 / v0.2.0 のどちらでも可）
+.\build.ps1 -Version 0.2.0
 
 # クリーンビルド
 .\build.ps1 -Clean
@@ -35,7 +35,7 @@ python -m venv .venv
 
 | 引数 | 説明 |
 |---|---|
-| `-Version <ver>` | `pljpegli.exe` のバージョンを上書き（既定は `pljpegli\CMakeLists.txt` の `PLJPEGLI_VERSION` = `0.1.0`）。先頭の `v` は除去され、SemVer 形式を検証 |
+| `-Version <ver>` | `pljpegli.exe` のバージョンを上書き（既定は `pljpegli\CMakeLists.txt` の `PLJPEGLI_VERSION` = `0.2.0`）。先頭の `v` は除去され、SemVer 形式を検証 |
 | `-Clean` | `build\`、`deps\`、`dist\` を削除してからビルド |
 | `-SkipTests` | Python テストを実行しない |
 
@@ -74,7 +74,7 @@ python -m venv .venv
 
 - `tests\make_testdata.py` は合成画像（1800×1200、sRGB ICC、GPS を含む EXIF、合成の広色域 ICC プロファイル「Test Wide Gamut RGB」）を生成します。DxO のサンプル写真など外部の素材には依存しません。
 - 生成される `tests\data\` と `tests\work\` は Git 管理外です（`.gitignore` 済み）。
-- テスト内容: 16bit/8bit TIFF（無圧縮・LZW・Deflate/ZIP・PackBits）、16bit/8bit PNG、RGBA PNG、JPEG、グレースケール 16bit、合成ワイドガマット ICC、ICC/EXIF 保持（GPS 含む）、EXIF の各値、`_DxO` / `_openWith` / 任意接尾辞（ini の `temp_suffixes`・CLI の `--temp-suffix`）の命名・削除・`--keep-temp`、上書き/連番、`--no-overwrite`、パス別名での自己上書き防止、不正な `suffix` の拒否、壊れた EXIF ポインタ・巨大 eXIf を持つ画像の耐性、各オプション、ini 読み込みと CLI 上書き、複数ファイル、エラー処理、Unicode パス、16bit 精度が 8bit より優れること、ログ出力。
+- テスト内容: 16bit/8bit TIFF（無圧縮・LZW・Deflate/ZIP・PackBits）、16bit/8bit PNG、RGBA PNG、JPEG、BMP / GIF（画素のみの入力）、グレースケール 16bit、合成ワイドガマット ICC、ICC/EXIF 保持（GPS 含む）、EXIF の各値、XMP 保持（TIFF タグ 700・ビッグエンディアン TIFF・PNG 非圧縮 iTXt・JPEG APP1 標準 XMP）、XMP のみの画像、APP1 の XMP → EXIF の順序、圧縮 iTXt / Extended XMP / 70KB XMP の警告・スキップ、`--no-xmp` と ini `keep_xmp=false`、`_DxO` / `_openWith` / 任意接尾辞（ini の `temp_suffixes`・CLI の `--temp-suffix`）の命名・削除・`--keep-temp`、上書き/連番、`--no-overwrite`、パス別名での自己上書き防止、不正な `suffix` の拒否、壊れた EXIF ポインタ・巨大 eXIf を持つ画像の耐性、各オプション、ini 読み込みと CLI 上書き、複数ファイル、エラー処理、Unicode パス、16bit 精度が 8bit より優れること、ログ出力。
 
 ## ディレクトリ構成
 
@@ -120,19 +120,19 @@ pljpegli\
 ### タグリリース運用
 
 ```powershell
-# 1. バージョンを更新してコミット（初回は 0.1.0 で設定済み）
+# 1. バージョンを更新してコミット（現在は 0.2.0 で設定済み）
 #    pljpegli\CMakeLists.txt の PLJPEGLI_VERSION を更新
 git add -A
-git commit -m "Release v0.1.0"
+git commit -m "Release v0.2.0"
 
 # 2. 注釈付きタグを作成して push
-git tag -a v0.1.0 -m "pljpegli v0.1.0"
+git tag -a v0.2.0 -m "pljpegli v0.2.0"
 git push origin main
-git push origin v0.1.0
+git push origin v0.2.0
 ```
 
-- タグを push すると CI がビルド・テスト・zip 作成を行い、Releases に `v0.1.0` と次の 2 つの zip が作成されます。
-  - `pljpegli-0.1.0-windows-x64.zip`（メイン: `pljpegli.exe` / `pljpegli.ini` / `README.md` / `docs\` / `LICENSE` / `THIRD_PARTY_NOTICES.md` / `licenses\` 3 ファイル）
+- タグを push すると CI がビルド・テスト・zip 作成を行い、Releases に `v0.2.0` と次の 2 つの zip が作成されます。
+  - `pljpegli-0.2.0-windows-x64.zip`（メイン: `pljpegli.exe` / `pljpegli.ini` / `README.md` / `docs\` / `LICENSE` / `THIRD_PARTY_NOTICES.md` / `licenses\` 3 ファイル）
   - `jpegli-tools-<jpegli-version>-<short-commit>-unofficial-windows-x64.zip`（本家ツールの非公式ビルド: `cjpegli.exe` / `djpegli.exe` / `README.md` / `VERSION.txt` / `LICENSE` / `THIRD_PARTY_NOTICES.md` / `licenses\` 11 ファイル）
 - タグ名と `PLJPEGLI_VERSION` が一致しない場合はビルドジョブが失敗します。
 - `jpegli-tools` の zip 名は、ビルド時の上流バージョン（`jpegli\lib\CMakeLists.txt`）と上流コミット短縮 8 桁から自動生成されます（実際の値は `build\jpegli-version.txt` と `VERSION.txt` を参照）。
@@ -141,9 +141,9 @@ git push origin v0.1.0
 
 SemVer の `0.y.z`（初期開発）で運用します。
 
-- 現在のバージョン: **0.1.0**（初期プレビュー）
+- 現在のバージョン: **0.2.0**（XMP 対応を追加）
 - `0.1.1` — バグ修正・ドキュメントのみ
-- `0.2.0` — オプション追加、設定キー追加、出力名や挙動の変更（0.x では破壊的変更も minor 側で吸収）
+- `0.2.0` — オプション追加、設定キー追加、出力名や挙動の変更（0.x では破壊的変更も minor 側で吸収）。XMP 保持（`keep_xmp` / `--no-xmp`）を追加
 - `1.0.0` — CLI オプション・`pljpegli.ini` のキー・出力命名規則が固まり、実運用を経てから
 - ローカルビルドの既定バージョンは `pljpegli\CMakeLists.txt` の `PLJPEGLI_VERSION`。CI ではタグから `-Version` で上書きし、両者の一致を検証します。
 - `jpegli-tools` zip のバージョン表記は pljpegli のバージョンではなく、上流 jpegli のバージョン＋コミット（`<jpegli-version>-<short-commit>`）を使います。上流コミットを更新すると自動で変わります。

@@ -164,7 +164,8 @@ bool ReadBlobMetadata(IWICMetadataQueryReader* reader, LPCWSTR name,
 }  // namespace
 
 bool DecodeImageWithWic(IWICImagingFactory* factory, const std::wstring& path,
-                        DecodedImage* out, std::wstring* err) {
+                        DecodedImage* out, std::wstring* err,
+                        std::vector<std::string>* warnings) {
   *out = DecodedImage();
   Container container = DetectContainer(path);
   if (container == Container::kUnknown) {
@@ -277,15 +278,30 @@ bool DecodeImageWithWic(IWICImagingFactory* factory, const std::wstring& path,
     }
   }
 
-  // EXIF (stored as a complete APP1 payload starting with "Exif\0\0").
+  // EXIF (stored as a complete APP1 payload starting with "Exif\0\0") and XMP
+  // (raw XMP packet bytes). BMP and GIF carry no EXIF/XMP metadata.
   if (container == Container::kJpeg) {
-    ExtractExifFromJpegFile(path, &out->exif);
+    ExtractMetadataFromJpegFile(path, &out->exif, &out->xmp, warnings);
   } else if (container == Container::kPng) {
-    ExtractExifFromPngFile(path, &out->exif);
+    ExtractMetadataFromPngFile(path, &out->exif, &out->xmp, warnings);
   } else if (container == Container::kTiff) {
     ComPtr<IWICMetadataQueryReader> reader;
+    bool reader_ok = false;
     if (SUCCEEDED(frame->GetMetadataQueryReader(&reader)) && reader) {
+      reader_ok = true;
       BuildExifFromWic(reader.Get(), &out->exif);
+    }
+    XmpStatus st = XmpStatus::kNone;
+    if (reader_ok) {
+      st = ExtractXmpFromTiffWic(reader.Get(), &out->xmp);
+    }
+    if (st == XmpStatus::kNone) {
+      // WIC did not expose the XMP tag (or metadata could not be read at
+      // all): fall back to reading tag 700 directly from classic TIFF.
+      st = ExtractXmpFromTiffFile(path, &out->xmp);
+    }
+    if (st == XmpStatus::kTooLarge && warnings) {
+      warnings->push_back("XMP data is too large; XMP was skipped");
     }
   }
   return true;

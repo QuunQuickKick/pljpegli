@@ -18,6 +18,15 @@ namespace pl {
 // signature and 2-byte sequence number).
 constexpr size_t kMaxIccBytes = 255u * (65533u - 12u - 2u);
 
+// Maximum XMP packet size that fits into one JPEG APP1 segment. The segment
+// payload is "http://ns.adobe.com/xap/1.0/\0" (29 bytes) + the XMP packet and
+// must not exceed 65533 bytes.
+constexpr size_t kMaxJpegXmpBytes = 65533u - 29u;
+
+// Maximum XMP packet size accepted from source files (larger packets are
+// skipped with a warning).
+constexpr size_t kMaxXmpBytes = 16u << 20;  // 16 MiB
+
 struct DecodedImage {
   uint32_t width = 0;
   uint32_t height = 0;
@@ -26,6 +35,7 @@ struct DecodedImage {
   std::vector<uint8_t> pixels;  // tightly packed rows, native endian
   std::vector<uint8_t> icc;     // raw ICC profile bytes (may be empty)
   std::vector<uint8_t> exif;    // APP1 payload including "Exif\0\0" (may be empty)
+  std::vector<uint8_t> xmp;     // raw XMP packet bytes (may be empty)
   std::wstring format;          // human readable, e.g. "TIFF 16-bit RGB"
 };
 
@@ -38,6 +48,7 @@ struct EncodeOptions {
   bool adaptive_quant = true;
   bool keep_exif = true;
   bool keep_icc = true;
+  bool keep_xmp = true;
 };
 
 std::string WideToUtf8(const std::wstring& w);

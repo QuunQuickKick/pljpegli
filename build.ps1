@@ -24,7 +24,7 @@
 
 .PARAMETER Version
   Override the pljpegli version (default: PLJPEGLI_VERSION in
-  pljpegli\CMakeLists.txt, currently 0.1.0). A leading "v" is accepted, so
+  pljpegli\CMakeLists.txt, currently 0.2.0). A leading "v" is accepted, so
   "-Version v0.1.0" and "-Version 0.1.0" are equivalent.
 #>
 [CmdletBinding()]

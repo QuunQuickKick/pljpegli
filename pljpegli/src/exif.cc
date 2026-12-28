@@ -569,12 +569,101 @@ bool BuildExifFromWicImpl(IWICMetadataQueryReader* root,
 
 }  // namespace
 
-bool ExtractExifFromJpegFile(const std::wstring& path,
-                             std::vector<uint8_t>* out) {
+namespace {
+
+// "http://ns.adobe.com/xap/1.0/" plus the terminating NUL (29 bytes).
+const char kXmpNamespace[] = "http://ns.adobe.com/xap/1.0/";
+// "http://ns.adobe.com/xmp/extension/" plus the terminating NUL (35 bytes).
+const char kXmpExtensionNamespace[] = "http://ns.adobe.com/xmp/extension/";
+constexpr size_t kJpegXmpPrefixBytes = sizeof(kXmpNamespace);
+constexpr size_t kJpegExtXmpPrefixBytes = sizeof(kXmpExtensionNamespace);
+
+// Converts a TIFF tag 700 PROPVARIANT into raw XMP bytes. WIC may expose the
+// XMLPacket tag as a blob, a byte vector or a string.
+XmpStatus PropToXmp(const PROPVARIANT& v, std::vector<uint8_t>* out) {
+  out->clear();
+  auto assign_bytes = [&](const uint8_t* p, size_t n) -> XmpStatus {
+    if (!p || n == 0) return XmpStatus::kNone;
+    if (n > kMaxXmpBytes) return XmpStatus::kTooLarge;
+    out->assign(p, p + n);
+    return XmpStatus::kOk;
+  };
+  switch (v.vt) {
+    case VT_BLOB:
+      return assign_bytes(v.blob.pBlobData, v.blob.cbSize);
+    case (VT_VECTOR | VT_UI1):
+      return assign_bytes(v.caub.pElems, v.caub.cElems);
+    case VT_LPSTR: {
+      if (!v.pszVal) return XmpStatus::kNone;
+      return assign_bytes((const uint8_t*)v.pszVal, strlen(v.pszVal));
+    }
+    case VT_LPWSTR:
+    case VT_BSTR: {
+      const wchar_t* w = (v.vt == VT_BSTR) ? v.bstrVal : v.pwszVal;
+      if (!w) return XmpStatus::kNone;
+      int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, nullptr, 0, nullptr, nullptr);
+      if (n <= 0) return XmpStatus::kNone;
+      if ((size_t)(n - 1) > kMaxXmpBytes) return XmpStatus::kTooLarge;
+      std::string s((size_t)n, '\0');
+      WideCharToMultiByte(CP_UTF8, 0, w, -1, s.data(), n, nullptr, nullptr);
+      if (!s.empty() && s.back() == '\0') s.pop_back();
+      if (s.empty()) return XmpStatus::kNone;
+      out->assign(s.begin(), s.end());
+      return XmpStatus::kOk;
+    }
+    default:
+      return XmpStatus::kNone;
+  }
+}
+
+// Parses an iTXt chunk looking for the XMP keyword "XML:com.adobe.xmp".
+void ParsePngItxtXmp(const uint8_t* data, size_t len, std::vector<uint8_t>* xmp,
+                     bool* saw_compressed, bool* too_large) {
+  static const char kKeyword[] = "XML:com.adobe.xmp";
+  constexpr size_t kKeywordLen = sizeof(kKeyword) - 1;
+  if (len < kKeywordLen + 1) return;
+  const uint8_t* nul = (const uint8_t*)memchr(data, 0, len);
+  if (!nul) return;
+  const size_t kw_len = (size_t)(nul - data);
+  if (kw_len != kKeywordLen || memcmp(data, kKeyword, kKeywordLen) != 0) return;
+  size_t idx = kw_len + 1;
+  if (idx + 2 > len) return;
+  const uint8_t cflag = data[idx];
+  const uint8_t cmethod = data[idx + 1];
+  idx += 2;
+  const uint8_t* p = (const uint8_t*)memchr(data + idx, 0, len - idx);
+  if (!p) return;  // language tag
+  idx = (size_t)(p - data) + 1;
+  p = (const uint8_t*)memchr(data + idx, 0, len - idx);
+  if (!p) return;  // translated keyword
+  idx = (size_t)(p - data) + 1;
+  if (cflag != 0 || cmethod != 0) {
+    *saw_compressed = true;
+    return;
+  }
+  const size_t text_len = len - idx;
+  if (text_len == 0) return;
+  if (text_len > kMaxXmpBytes) {
+    *too_large = true;
+    return;
+  }
+  if (xmp->empty()) xmp->assign(data + idx, data + idx + text_len);
+}
+
+}  // namespace
+
+void ExtractMetadataFromJpegFile(const std::wstring& path,
+                                 std::vector<uint8_t>* exif,
+                                 std::vector<uint8_t>* xmp,
+                                 std::vector<std::string>* warnings) {
+  exif->clear();
+  xmp->clear();
   std::vector<uint8_t> bytes;
-  if (!ReadFilePrefix(path, kMetadataReadLimit, &bytes)) return false;
-  if (bytes.size() < 4 || bytes[0] != 0xFF || bytes[1] != 0xD8) return false;
+  if (!ReadFilePrefix(path, kMetadataReadLimit, &bytes)) return;
+  if (bytes.size() < 4 || bytes[0] != 0xFF || bytes[1] != 0xD8) return;
   size_t pos = 2;
+  bool saw_extended_xmp = false;
+  bool xmp_too_large = false;
   while (pos + 4 <= bytes.size()) {
     if (bytes[pos] != 0xFF) {
       ++pos;
@@ -582,57 +671,169 @@ bool ExtractExifFromJpegFile(const std::wstring& path,
     }
     while (pos < bytes.size() && bytes[pos] == 0xFF) ++pos;
     if (pos >= bytes.size()) break;
-    uint8_t marker = bytes[pos++];
+    const uint8_t marker = bytes[pos++];
     if (marker == 0x00 || marker == 0x01 || marker == 0xD8 ||
         (marker >= 0xD0 && marker <= 0xD7)) {
       continue;
     }
     if (marker == 0xD9 || marker == 0xDA) break;
     if (pos + 2 > bytes.size()) break;
-    size_t len = ((size_t)bytes[pos] << 8) | bytes[pos + 1];
+    const size_t len = ((size_t)bytes[pos] << 8) | bytes[pos + 1];
     if (len < 2 || pos + len > bytes.size()) break;
     const uint8_t* payload = bytes.data() + pos + 2;
-    size_t plen = len - 2;
-    if (marker == 0xE1 && plen >= 6 && memcmp(payload, "Exif\0\0", 6) == 0) {
-      out->assign(payload, payload + plen);
-      return true;
+    const size_t plen = len - 2;
+    if (marker == 0xE1) {
+      if (exif->empty() && plen >= 6 &&
+          memcmp(payload, "Exif\0\0", 6) == 0) {
+        exif->assign(payload, payload + plen);
+      } else if (xmp->empty() && plen >= kJpegXmpPrefixBytes &&
+                 memcmp(payload, kXmpNamespace, kJpegXmpPrefixBytes) == 0) {
+        const size_t xlen = plen - kJpegXmpPrefixBytes;
+        if (xlen > 0) {
+          if (xlen > kMaxXmpBytes) {
+            xmp_too_large = true;
+          } else {
+            xmp->assign(payload + kJpegXmpPrefixBytes, payload + plen);
+          }
+        }
+      } else if (plen >= kJpegExtXmpPrefixBytes &&
+                 memcmp(payload, kXmpExtensionNamespace,
+                        kJpegExtXmpPrefixBytes) == 0) {
+        saw_extended_xmp = true;
+      }
     }
     pos += len;
   }
-  return false;
+  if (warnings) {
+    if (xmp_too_large && xmp->empty()) {
+      warnings->push_back("XMP data is too large; XMP was skipped");
+    }
+    if (saw_extended_xmp) {
+      warnings->push_back(
+          xmp->empty()
+              ? "Extended XMP is not supported; XMP was skipped"
+              : "Extended XMP is not supported; only the main XMP packet was "
+                "kept");
+    }
+  }
 }
 
-bool ExtractExifFromPngFile(const std::wstring& path,
-                            std::vector<uint8_t>* out) {
+void ExtractMetadataFromPngFile(const std::wstring& path,
+                                std::vector<uint8_t>* exif,
+                                std::vector<uint8_t>* xmp,
+                                std::vector<std::string>* warnings) {
+  exif->clear();
+  xmp->clear();
   std::vector<uint8_t> bytes;
-  if (!ReadFilePrefix(path, kMetadataReadLimit, &bytes)) return false;
+  if (!ReadFilePrefix(path, kMetadataReadLimit, &bytes)) return;
   static const uint8_t kSig[8] = {137, 80, 78, 71, 13, 10, 26, 10};
-  if (bytes.size() < 8 || memcmp(bytes.data(), kSig, 8) != 0) return false;
+  if (bytes.size() < 8 || memcmp(bytes.data(), kSig, 8) != 0) return;
   size_t pos = 8;
+  bool saw_compressed = false;
+  bool xmp_too_large = false;
   while (pos + 12 <= bytes.size()) {
-    uint32_t len = ((uint32_t)bytes[pos] << 24) | ((uint32_t)bytes[pos + 1] << 16) |
-                   ((uint32_t)bytes[pos + 2] << 8) | bytes[pos + 3];
+    const uint32_t len = ((uint32_t)bytes[pos] << 24) |
+                         ((uint32_t)bytes[pos + 1] << 16) |
+                         ((uint32_t)bytes[pos + 2] << 8) | bytes[pos + 3];
     const uint8_t* type = bytes.data() + pos + 4;
     if (len > bytes.size() - pos - 12) break;
     const uint8_t* data = bytes.data() + pos + 8;
     if (memcmp(type, "eXIf", 4) == 0) {
-      const uint8_t* p = data;
-      size_t n = len;
-      if (n >= 6 && memcmp(p, "Exif\0\0", 6) == 0) {
-        p += 6;
-        n -= 6;
+      if (exif->empty()) {
+        const uint8_t* p = data;
+        size_t n = len;
+        if (n >= 6 && memcmp(p, "Exif\0\0", 6) == 0) {
+          p += 6;
+          n -= 6;
+        }
+        // Larger payloads cannot be embedded in a single APP1 marker.
+        if (n >= 8 && n + 6 <= kMaxApp1Payload) {
+          exif->insert(exif->end(), {'E', 'x', 'i', 'f', 0, 0});
+          exif->insert(exif->end(), p, p + n);
+        }
       }
-      // Larger payloads can never be embedded in a single APP1 marker.
-      if (n < 8 || n + 6 > kMaxApp1Payload) return false;
-      out->clear();
-      out->insert(out->end(), {'E', 'x', 'i', 'f', 0, 0});
-      out->insert(out->end(), p, p + n);
-      return true;
+    } else if (memcmp(type, "iTXt", 4) == 0) {
+      if (xmp->empty()) {
+        ParsePngItxtXmp(data, len, xmp, &saw_compressed, &xmp_too_large);
+      }
+    } else if (memcmp(type, "IEND", 4) == 0) {
+      break;
     }
-    if (memcmp(type, "IEND", 4) == 0) break;
     pos += 12 + (size_t)len;
   }
-  return false;
+  if (warnings && xmp->empty()) {
+    if (xmp_too_large) {
+      warnings->push_back("XMP data is too large; XMP was skipped");
+    } else if (saw_compressed) {
+      warnings->push_back(
+          "compressed PNG iTXt XMP is not supported; XMP was skipped");
+    }
+  }
+}
+
+XmpStatus ExtractXmpFromTiffWic(IWICMetadataQueryReader* root,
+                                std::vector<uint8_t>* out) {
+  out->clear();
+  if (!root) return XmpStatus::kNone;
+  PROPVARIANT v;
+  PropVariantInit(&v);
+  XmpStatus st = XmpStatus::kNone;
+  if (SUCCEEDED(root->GetMetadataByName(L"/ifd/{ushort=700}", &v))) {
+    st = PropToXmp(v, out);
+  }
+  PropVariantClear(&v);
+  return st;
+}
+
+XmpStatus ExtractXmpFromTiffFile(const std::wstring& path,
+                                 std::vector<uint8_t>* out) {
+  out->clear();
+  std::vector<uint8_t> bytes;
+  if (!ReadFilePrefix(path, kMetadataReadLimit, &bytes)) return XmpStatus::kNone;
+  if (bytes.size() < 8) return XmpStatus::kNone;
+  bool little_endian = false;
+  if (bytes[0] == 'I' && bytes[1] == 'I') {
+    little_endian = true;
+  } else if (bytes[0] == 'M' && bytes[1] == 'M') {
+    little_endian = false;
+  } else {
+    return XmpStatus::kNone;
+  }
+  auto r16 = [&](size_t off) -> uint32_t {
+    if (little_endian) {
+      return (uint32_t)bytes[off] | ((uint32_t)bytes[off + 1] << 8);
+    }
+    return ((uint32_t)bytes[off] << 8) | bytes[off + 1];
+  };
+  auto r32 = [&](size_t off) -> uint32_t {
+    if (little_endian) {
+      return (uint32_t)bytes[off] | ((uint32_t)bytes[off + 1] << 8) |
+             ((uint32_t)bytes[off + 2] << 16) | ((uint32_t)bytes[off + 3] << 24);
+    }
+    return ((uint32_t)bytes[off] << 24) | ((uint32_t)bytes[off + 1] << 16) |
+           ((uint32_t)bytes[off + 2] << 8) | bytes[off + 3];
+  };
+  // Classic TIFF only; BigTIFF (magic 43) is left to the WIC path.
+  if (r16(2) != 42) return XmpStatus::kNone;
+  const size_t ifd0 = r32(4);
+  if (ifd0 < 8 || ifd0 + 2 > bytes.size()) return XmpStatus::kNone;
+  const size_t count = r16(ifd0);
+  if (count == 0 || count > 65535 || ifd0 + 2 + count * 12 > bytes.size())
+    return XmpStatus::kNone;
+  for (size_t i = 0; i < count; ++i) {
+    const size_t e = ifd0 + 2 + i * 12;
+    if (r16(e) != 700) continue;
+    const uint32_t type = r16(e + 2);
+    const uint32_t n = r32(e + 4);
+    if (type != 1 && type != 2 && type != 7) return XmpStatus::kNone;
+    if (n == 0) return XmpStatus::kNone;
+    if (n > kMaxXmpBytes) return XmpStatus::kTooLarge;
+    const size_t off = n <= 4 ? e + 8 : (size_t)r32(e + 8);
+    if (off > bytes.size() || n > bytes.size() - off) return XmpStatus::kNone;
+    out->assign(bytes.begin() + off, bytes.begin() + off + n);
+    return XmpStatus::kOk;
+  }
+  return XmpStatus::kNone;
 }
 
 bool BuildExifFromWic(IWICMetadataQueryReader* root,

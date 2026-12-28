@@ -6,8 +6,8 @@
 // PhotoLab's "Export to application" renders the selected images (typically
 // 16-bit TIFF or PNG) and launches this executable with the temporary file
 // paths. pljpegli decodes them through Windows Imaging Component (TIFF, PNG,
-// JPEG, ...), keeps the embedded ICC profile and EXIF metadata, and encodes
-// the result with Google's jpegli.
+// JPEG, ...), keeps the embedded ICC profile and EXIF/XMP metadata, and
+// encodes the result with Google's jpegli.
 
 #include <windows.h>
 #include <objbase.h>
@@ -321,6 +321,7 @@ void PrintHelp(Output* out) {
       L"      --no-adaptive-quantization\r\n"
       L"      --no-exif          Do not copy EXIF metadata\r\n"
       L"      --no-icc           Do not embed the ICC profile\r\n"
+      L"      --no-xmp           Do not copy XMP metadata\r\n"
       L"\r\n"
       L"Output options:\r\n"
       L"  -o, --out DIR          Output directory (default: same folder as INPUT)\r\n"
@@ -511,6 +512,9 @@ bool LoadIni(const std::wstring& path, Config* cfg,
     } else if (key == L"keep_icc") {
       if (pl::ParseBool(value, &b)) cfg->enc.keep_icc = b;
       else warnings->push_back(L"invalid boolean value for keep_icc: " + value);
+    } else if (key == L"keep_xmp") {
+      if (pl::ParseBool(value, &b)) cfg->enc.keep_xmp = b;
+      else warnings->push_back(L"invalid boolean value for keep_xmp: " + value);
     } else if (key == L"overwrite") {
       if (pl::ParseBool(value, &b)) cfg->overwrite = b;
       else warnings->push_back(L"invalid boolean value for overwrite: " + value);
@@ -737,7 +741,8 @@ bool ProcessFile(IWICImagingFactory* factory, const std::wstring& input,
 
   pl::DecodedImage img;
   std::wstring derr;
-  if (!pl::DecodeImageWithWic(factory, input, &img, &derr)) {
+  std::vector<std::string> meta_warnings;
+  if (!pl::DecodeImageWithWic(factory, input, &img, &derr, &meta_warnings)) {
     *error = L"cannot decode image: " + derr;
     return false;
   }
@@ -748,9 +753,13 @@ bool ProcessFile(IWICImagingFactory* factory, const std::wstring& input,
 
   std::vector<uint8_t> jpeg;
   std::string eerr;
-  if (!pl::EncodeJpegli(img, cfg.enc, &jpeg, &eerr)) {
+  if (!pl::EncodeJpegli(img, cfg.enc, &jpeg, &eerr, &meta_warnings)) {
     *error = L"jpegli encoding failed: " + pl::Utf8ToWide(eerr);
     return false;
+  }
+  for (const auto& w : meta_warnings) {
+    out->Info(L"note: " + in_path.filename().wstring() + L": " +
+              pl::Utf8ToWide(w));
   }
 
   std::wstring werr;
@@ -803,6 +812,11 @@ bool ProcessFile(IWICImagingFactory* factory, const std::wstring& input,
     msg += (cfg.enc.keep_icc && !img.icc.empty()) ? L"yes" : L"no";
     msg += L" | EXIF ";
     msg += (cfg.enc.keep_exif && !img.exif.empty()) ? L"yes" : L"no";
+    msg += L" | XMP ";
+    msg += (cfg.enc.keep_xmp && !img.xmp.empty() &&
+            img.xmp.size() <= pl::kMaxJpegXmpBytes)
+               ? L"yes"
+               : L"no";
     swprintf(tail, 128, L" | %.2fs", secs);
     msg += tail;
     if (temp_deleted) msg += L" | temp removed";
@@ -829,6 +843,7 @@ struct CliOverrides {
   bool no_adaptive = false;
   bool no_exif = false;
   bool no_icc = false;
+  bool no_xmp = false;
   bool has_outdir = false;
   std::wstring outdir;
   bool has_suffix = false;
@@ -927,6 +942,8 @@ int Run(int argc, wchar_t** argv) {
       ov.no_exif = true;
     } else if (a == L"--no-icc") {
       ov.no_icc = true;
+    } else if (a == L"--no-xmp") {
+      ov.no_xmp = true;
     } else if (a == L"-o" || a == L"--out") {
       if (need_value(&i, a, &value)) {
         std::wstring expanded = ExpandEnv(value);
@@ -1007,6 +1024,7 @@ int Run(int argc, wchar_t** argv) {
   if (ov.no_adaptive) cfg.enc.adaptive_quant = false;
   if (ov.no_exif) cfg.enc.keep_exif = false;
   if (ov.no_icc) cfg.enc.keep_icc = false;
+  if (ov.no_xmp) cfg.enc.keep_xmp = false;
   if (ov.has_outdir) cfg.outdir = ov.outdir;
   if (ov.has_suffix) cfg.suffix = ov.suffix;
   for (const auto& s : ov.extra_temp_suffixes) {
@@ -1088,6 +1106,8 @@ int Run(int argc, wchar_t** argv) {
     header += cfg.enc.keep_exif ? L"on" : L"off";
     header += L" | icc ";
     header += cfg.enc.keep_icc ? L"on" : L"off";
+    header += L" | xmp ";
+    header += cfg.enc.keep_xmp ? L"on" : L"off";
     if (!cfg.outdir.empty()) header += L" | outdir " + cfg.outdir;
     if (cfg.verbose) {
       header += L" | temp suffixes ";
