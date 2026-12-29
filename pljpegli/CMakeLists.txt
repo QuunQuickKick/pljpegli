@@ -47,7 +47,6 @@ add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../common/pltools-common" "${CMAKE
 
 add_executable(pljpegli WIN32
   src/main.cc
-  src/exif.cc
   src/win_decode.cc
   src/encode.cc
 )

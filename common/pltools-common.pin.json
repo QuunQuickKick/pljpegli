@@ -1,8 +1,8 @@
 {
     "schema":  1,
     "project":  "pltools-common",
-    "version":  "0.1.0",
-    "commit":  "ec260774fd36532389ea12e953bdab00fbeabeb7",
+    "version":  "0.2.0",
+    "commit":  "5fbd8ac436617509512b3cd88a421d4555a59629",
     "repository":  "",
     "files":  [
                   {
@@ -10,8 +10,12 @@
                       "sha256":  "5b3f0a9c55dbd4a15f33c29dc180812f49dfa3d468c58a426d3ccf74a887fe7b"
                   },
                   {
+                      "path":  "CHANGELOG.md",
+                      "sha256":  "9b1a31df0a8fbfd55d99589c2ae4337ac09f523ba239c669bb9e9061eab5b070"
+                  },
+                  {
                       "path":  "CMakeLists.txt",
-                      "sha256":  "031b65d029fb4b441094b0d50a7585c86cab56445796fdc2afcf9909c15a4869"
+                      "sha256":  "88549ab1a810f0dd3a87b15c9483b033ba0c9f2915628d19fbeb03c2eefc6038"
                   },
                   {
                       "path":  "docs/integration.md",
@@ -24,6 +28,10 @@
                   {
                       "path":  "include/pl/console.h",
                       "sha256":  "7bdddad2a8c87455098388341729779183de935e8e1f77b88f0ac0f5200aef93"
+                  },
+                  {
+                      "path":  "include/pl/exif.h",
+                      "sha256":  "abb487828bf3123e454dac649302035256b854eb654fcfd09568761e533909e7"
                   },
                   {
                       "path":  "include/pl/file_io.h",
@@ -58,6 +66,10 @@
                       "sha256":  "f90082b139f3ab9c041dcb25d4d67bdf887306925fb8c5fc1132627a5875e9d8"
                   },
                   {
+                      "path":  "src/exif.cc",
+                      "sha256":  "c85ff89a07fe56bca567191b9104642a2961cd71fd7f55d042d09ed7b829f797"
+                  },
+                  {
                       "path":  "src/file_io.cc",
                       "sha256":  "0a39af78a5a1cdb8c8b03af533ddc80df4535621bf55fec1d960029c5c5bab03"
                   },
@@ -75,7 +87,7 @@
                   },
                   {
                       "path":  "tests/test_main.cc",
-                      "sha256":  "438e49b9b7ae5d3114cfef8f37bf2280849a5ef2caa39f33110ec4963d858a94"
+                      "sha256":  "fd025a2631337c5fe68c07c7e27b242bc77c7faf8c81296a6ea66bd6cf9f2fc2"
                   },
                   {
                       "path":  "tools/check-import.ps1",
@@ -87,7 +99,7 @@
                   },
                   {
                       "path":  "VERSION",
-                      "sha256":  "3d097c315a1c543040f548da4c7051265e94c77211a2411ced1d4621344270de"
+                      "sha256":  "c58a749f70f5e1ba5394ebcdbfcfa02fa938c4a173d8e41e6c476a7c8b2acddd"
                   }
               ]
 }

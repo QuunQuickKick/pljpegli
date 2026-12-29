@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "pl/atomic_write.h"
+#include "pl/exif.h"
 #include "pl/file_io.h"
 #include "pl/path.h"
 #include "pl/text.h"
@@ -243,6 +244,63 @@ void TestAtomicWrite() {
   CHECK(ReadAll(nested) == std::vector<uint8_t>({1}));
 }
 
+void TestExifAndMetadata() {
+  // Minimal Exif APP1 payload with Orientation (274) = 6, little endian TIFF.
+  std::vector<uint8_t> exif = {
+      'E', 'x', 'i', 'f', 0, 0,
+      'I', 'I', 42, 0, 8, 0, 0, 0,       // TIFF header, IFD0 at 8
+      1, 0,                              // one IFD0 entry
+      0x12, 0x01, 3, 0, 1, 0, 0, 0,      // tag 274, SHORT, count 1
+      6, 0, 0, 0,                        // value 6
+      0, 0, 0, 0};                       // next IFD = none
+  CHECK(pl::ExifOrientation(exif) == 6);
+  CHECK(pl::ExifOrientation(std::vector<uint8_t>{1, 2, 3}) == 1);
+  std::vector<uint8_t> bad = exif;
+  bad[6] = 'X';
+  CHECK(pl::ExifOrientation(bad) == 1);
+
+  auto app1 = [](const std::vector<uint8_t>& payload) {
+    std::vector<uint8_t> out = {0xFF, 0xE1};
+    size_t len = payload.size() + 2;
+    out.push_back((uint8_t)(len >> 8));
+    out.push_back((uint8_t)len);
+    out.insert(out.end(), payload.begin(), payload.end());
+    return out;
+  };
+  std::vector<uint8_t> jpeg = {0xFF, 0xD8};
+  auto exif_seg = app1(exif);
+  jpeg.insert(jpeg.end(), exif_seg.begin(), exif_seg.end());
+  const std::string xmp_ns = "http://ns.adobe.com/xap/1.0/";
+  std::vector<uint8_t> xmp_payload(xmp_ns.begin(), xmp_ns.end());
+  xmp_payload.push_back(0);
+  const std::string xmp = "<x:xmpmeta/>";
+  xmp_payload.insert(xmp_payload.end(), xmp.begin(), xmp.end());
+  auto xmp_seg = app1(xmp_payload);
+  jpeg.insert(jpeg.end(), xmp_seg.begin(), xmp_seg.end());
+  std::vector<uint8_t> icc_payload = {'I', 'C', 'C', '_', 'P', 'R', 'O',
+                                      'F', 'I', 'L', 'E', 0, 1, 2, 3};
+  std::vector<uint8_t> icc_seg = {0xFF, 0xE2, 0, (uint8_t)(icc_payload.size() + 2)};
+  icc_seg.insert(icc_seg.end(), icc_payload.begin(), icc_payload.end());
+  jpeg.insert(jpeg.end(), icc_seg.begin(), icc_seg.end());
+  jpeg.insert(jpeg.end(), {0xFF, 0xD9});
+
+  pl::JpegMarkerPresence present = pl::ScanJpegMarkers(jpeg);
+  CHECK(present.exif && present.xmp && present.icc);
+  pl::JpegMarkerPresence absent =
+      pl::ScanJpegMarkers(std::vector<uint8_t>{0xFF, 0xD8, 0xFF, 0xD9});
+  CHECK(!absent.exif && !absent.xmp && !absent.icc);
+
+  TempDir dir;
+  const std::wstring path = dir.file(L"meta.jpg");
+  CHECK(WriteBytes(path, jpeg));
+  std::vector<uint8_t> out_exif, out_xmp;
+  std::vector<std::string> warnings;
+  pl::ExtractMetadataFromJpegFile(path, &out_exif, &out_xmp, &warnings);
+  CHECK(out_exif == exif);
+  CHECK(std::string(out_xmp.begin(), out_xmp.end()) == xmp);
+  CHECK(warnings.empty());
+}
+
 }  // namespace
 
 int main() {
@@ -250,6 +308,7 @@ int main() {
   TestFileIo();
   TestPath();
   TestAtomicWrite();
+  TestExifAndMetadata();
   if (g_failures != 0) {
     std::fprintf(stderr, "%d check(s) failed\n", g_failures);
     return 1;

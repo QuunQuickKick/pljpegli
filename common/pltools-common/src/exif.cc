@@ -3,7 +3,7 @@
 //
 // EXIF extraction (JPEG APP1 / PNG eXIf) and TIFF -> EXIF APP1 rebuilding
 // from WIC metadata.
-#include "exif.h"
+#include "pl/exif.h"
 
 #include <propvarutil.h>
 #include <wrl/client.h>
@@ -13,7 +13,7 @@
 #include <cwchar>
 #include <cwctype>
 
-#include "common.h"
+#include "pl/file_io.h"
 
 using Microsoft::WRL::ComPtr;
 
@@ -845,6 +845,46 @@ XmpStatus ExtractXmpFromTiffFile(const std::wstring& path,
   return XmpStatus::kNone;
 }
 
+JpegMarkerPresence ScanJpegMarkers(const std::vector<uint8_t>& jpeg) {
+  JpegMarkerPresence p;
+  if (jpeg.size() < 4 || jpeg[0] != 0xFF || jpeg[1] != 0xD8) return p;
+  size_t pos = 2;
+  while (pos + 4 <= jpeg.size()) {
+    if (jpeg[pos] != 0xFF) {
+      ++pos;
+      continue;
+    }
+    while (pos < jpeg.size() && jpeg[pos] == 0xFF) ++pos;
+    if (pos >= jpeg.size()) break;
+    const uint8_t marker = jpeg[pos++];
+    if (marker == 0x00 || marker == 0x01 || marker == 0xD8 ||
+        (marker >= 0xD0 && marker <= 0xD7)) {
+      continue;
+    }
+    if (marker == 0xD9 || marker == 0xDA) break;
+    if (pos + 2 > jpeg.size()) break;
+    const size_t len = ((size_t)jpeg[pos] << 8) | jpeg[pos + 1];
+    if (len < 2 || pos + len > jpeg.size()) break;
+    const uint8_t* payload = jpeg.data() + pos + 2;
+    const size_t plen = len - 2;
+    if (marker == 0xE1) {
+      if (plen >= 6 && memcmp(payload, "Exif\0\0", 6) == 0) {
+        p.exif = true;
+      } else if (plen >= kJpegXmpPrefixBytes &&
+                 memcmp(payload, kXmpNamespace, kJpegXmpPrefixBytes) == 0) {
+        p.xmp = true;
+      }
+    } else if (marker == 0xE2) {
+      if (plen >= 12 && memcmp(payload, "ICC_PROFILE\0", 12) == 0) {
+        p.icc = true;
+      }
+    }
+    pos += len;
+    if (p.exif && p.xmp && p.icc) break;
+  }
+  return p;
+}
+
 bool BuildExifFromWic(IWICMetadataQueryReader* root,
                       std::vector<uint8_t>* out) {
   if (!root) return false;
@@ -858,6 +898,48 @@ bool BuildExifFromWic(IWICMetadataQueryReader* root,
   }
   *out = std::move(blob);
   return true;
+}
+
+uint8_t ExifOrientation(const std::vector<uint8_t>& exif_payload) {
+  if (exif_payload.size() < 6 + 8 || memcmp(exif_payload.data(), "Exif\0\0", 6) != 0)
+    return 1;
+  const uint8_t* tiff = exif_payload.data() + 6;
+  const size_t n = exif_payload.size() - 6;
+  auto u16 = [&](size_t off) -> uint32_t {
+    return ((uint32_t)tiff[off] << 8) | tiff[off + 1];
+  };
+  auto u32 = [&](size_t off) -> uint32_t {
+    return ((uint32_t)tiff[off] << 24) | ((uint32_t)tiff[off + 1] << 16) |
+           ((uint32_t)tiff[off + 2] << 8) | tiff[off + 3];
+  };
+  auto r16 = [&](size_t off) -> uint32_t {
+    if (tiff[0] == 'I') return (uint32_t)tiff[off] | ((uint32_t)tiff[off + 1] << 8);
+    return u16(off);
+  };
+  auto r32 = [&](size_t off) -> uint32_t {
+    if (tiff[0] == 'I') {
+      return (uint32_t)tiff[off] | ((uint32_t)tiff[off + 1] << 8) |
+             ((uint32_t)tiff[off + 2] << 16) | ((uint32_t)tiff[off + 3] << 24);
+    }
+    return u32(off);
+  };
+  if (!((tiff[0] == 'I' && tiff[1] == 'I') ||
+        (tiff[0] == 'M' && tiff[1] == 'M')))
+    return 1;
+  if (r16(2) != 42) return 1;
+  const size_t ifd0 = r32(4);
+  if (ifd0 < 8 || ifd0 + 2 > n) return 1;
+  const size_t count = r16(ifd0);
+  if (count == 0 || count > 4096) return 1;
+  if (ifd0 + 2 + count * 12 > n) return 1;
+  for (size_t i = 0; i < count; ++i) {
+    const size_t e = ifd0 + 2 + i * 12;
+    if (r16(e) == 274 && r16(e + 2) == 3 && r32(e + 4) >= 1) {
+      const uint32_t v = r16(e + 8);
+      return (v >= 1 && v <= 8) ? (uint8_t)v : 1;
+    }
+  }
+  return 1;
 }
 
 }  // namespace pl

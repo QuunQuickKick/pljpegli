@@ -9,7 +9,7 @@
 #include <cstring>
 #include <new>
 
-#include "exif.h"
+#include "pl/exif.h"
 
 using Microsoft::WRL::ComPtr;
 

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Copyright (c) 2026 QQK
+//
 // EXIF / XMP metadata extraction (JPEG APP1, PNG eXIf/iTXt) and TIFF -> EXIF
 // APP1 rebuilding from WIC metadata.
 #pragma once
@@ -15,6 +18,12 @@ enum class XmpStatus {
   kNone,      // no XMP metadata present
   kOk,        // XMP stored in *out
   kTooLarge,  // XMP present but larger than kMaxXmpBytes
+};
+
+struct JpegMarkerPresence {
+  bool exif = false;
+  bool xmp = false;
+  bool icc = false;
 };
 
 // Single-pass extraction of EXIF (APP1 "Exif\0\0") and standard XMP (APP1
@@ -45,9 +54,17 @@ XmpStatus ExtractXmpFromTiffWic(IWICMetadataQueryReader* root,
 XmpStatus ExtractXmpFromTiffFile(const std::wstring& path,
                                  std::vector<uint8_t>* out);
 
+// Reports which metadata marker types appear in a JPEG bitstream (used for
+// accurate logging on the lossless JPEG transcoding path).
+JpegMarkerPresence ScanJpegMarkers(const std::vector<uint8_t>& jpeg);
+
 // Builds an APP1 payload ("Exif\0\0" + TIFF/EXIF) from the metadata of a TIFF
 // frame exposed by WIC. Returns false if nothing usable was found.
 bool BuildExifFromWic(IWICMetadataQueryReader* root,
                       std::vector<uint8_t>* out);
+
+// Reads the EXIF Orientation tag (IFD0 tag 274) from an APP1 payload
+// ("Exif\0\0" + TIFF). Returns 1 (identity) when absent or malformed.
+uint8_t ExifOrientation(const std::vector<uint8_t>& exif_payload);
 
 }  // namespace pl

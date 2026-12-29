@@ -20,6 +20,7 @@ add_library(plcommon STATIC
   src/atomic_write.cc
   src/console.cc
   src/progress_window.cc
+  src/exif.cc
 )
 add_library(pl::common ALIAS plcommon)
 
