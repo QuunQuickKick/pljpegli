@@ -91,12 +91,15 @@ pljpegli\
 ├─ tools\
 │  ├─ check-version.ps1         VERSION・README・docs の整合チェック
 │  └─ release.ps1               バージョン更新・テスト・コミット・タグ作成
+├─ common\                      共有コア（Git 管理外ではなく固定コミットを取り込み）
+│  ├─ pltools-common\           https://github.com/QuunQuickKick/plcommon のスナップショット
+│  └─ pltools-common.pin.json   出所コミットと全ファイルの SHA-256
 ├─ jpegli\                      google/jpegli（git サブモジュール、commit 固定）
 ├─ pljpegli\                    pljpegli のソース
 │  ├─ CMakeLists.txt
 │  ├─ pljpegli.ini
 │  ├─ trim_paths.cmake          ビルド時の絶対パス除去
-│  └─ src\ (main.cc, win_decode.cc, exif.cc, encode.cc, common.cc ...)
+│  └─ src\ (main.cc, win_decode.cc, encode.cc ...)
 ├─ tests\
 │  ├─ make_testdata.py          合成テスト画像の生成
 │  ├─ run_tests.py              エンドツーエンドテスト

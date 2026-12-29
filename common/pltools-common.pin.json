@@ -2,8 +2,8 @@
     "schema":  1,
     "project":  "pltools-common",
     "version":  "0.2.1",
-    "commit":  "b5feda3e54c61ed2ed32077c53102431cfda3fbe",
-    "repository":  "",
+    "commit":  "3e2dc1d1dc9c3c4a74a0771467aed5145097095e",
+    "repository":  "https://github.com/QuunQuickKick/plcommon.git",
     "files":  [
                   {
                       "path":  ".gitattributes",
