@@ -220,6 +220,11 @@ def inject_exif_into_tiff(path, exif_bytes):
         f.write(out)
 
 
+RICH_MAKER_NOTE = b"Nikon\x00\x02\x00\x00\x00" + bytes(range(1, 60))
+RICH_UNKNOWN_TAG = b"\x01\x02\x03\x04\x05"
+RICH_USER_COMMENT = b"ASCII\x00\x00\x00test comment"
+
+
 def synthetic_xmp():
     """Return a small synthetic XMP packet (UTF-8 XML)."""
     return (
@@ -290,6 +295,9 @@ def tiff_extratags(xmp=None):
         (306, "s", 0, "2026:12:22 10:00:00", True),
         (315, "s", 0, "Test Photographer", True),
         (33432, "s", 0, "Copyright Test", True),
+        (18246, "H", 1, 0, True),  # RatingPercent
+        (18249, "H", 1, 4, True),  # Rating
+        (65000, "B", len(RICH_UNKNOWN_TAG), RICH_UNKNOWN_TAG, True),
     ]
     if xmp:
         tags.append((700, "B", len(xmp), xmp, True))  # XMLPacket
@@ -376,6 +384,13 @@ def synthetic_source():
     gps[4] = (139, 1, 41, 1, 30, 1)  # GPSLongitude
     gps[5] = b"\x00"  # GPSAltitudeRef (above sea level)
     gps[29] = "2026:12:22"  # GPSDateStamp
+    # Metadata that the old WIC-based TIFF EXIF rebuild dropped.
+    exif[18246] = 0  # RatingPercent
+    exif[18249] = 4  # Rating
+    exif[65000] = RICH_UNKNOWN_TAG  # unknown IFD0 tag
+    ifd[37500] = RICH_MAKER_NOTE  # opaque MakerNote bytes
+    ifd[37510] = RICH_USER_COMMENT  # UserComment
+    gps[18] = "WGS-84"  # GPSMapDatum
     return rgb, icc, exif.tobytes()
 
 

@@ -49,6 +49,29 @@ def check(cond, msg):
         print("FAIL:", msg)
 
 
+def check_tiff_metadata(ex, label):
+    """Checks tags that the direct TIFF EXIF extraction must preserve."""
+    check(ex.get(271) == "TestMake", f"{label}: Make missing")
+    ifd = ex.get_ifd(0x8769)
+
+    def tag(t, default=None):
+        v = ex.get(t)
+        return ifd.get(t, default) if v is None else v
+
+    check(tag(18246) == 0, f"{label}: RatingPercent not preserved")
+    check(tag(18249) == 4, f"{label}: Rating not preserved")
+    check(tag(65000) == make_testdata.RICH_UNKNOWN_TAG,
+          f"{label}: unknown IFD0 tag not preserved")
+    check(ifd.get(42036) == "Test Lens 50mm f/1.8",
+          f"{label}: LensModel not preserved")
+    check(ifd.get(37510) == make_testdata.RICH_USER_COMMENT,
+          f"{label}: UserComment not preserved")
+    check(ifd.get(37500) == make_testdata.RICH_MAKER_NOTE,
+          f"{label}: MakerNote not preserved byte-for-byte")
+    gps = ex.get_ifd(0x8825)
+    check(gps.get(18) == "WGS-84", f"{label}: GPSMapDatum not preserved")
+
+
 def run(args, exe=EXE, cwd=None):
     p = subprocess.run(
         [exe] + args,
@@ -221,6 +244,7 @@ def main():
                           f"{name}: Make/Model not rebuilt from TIFF IFD0: {ex.get(271)!r} {ex.get(272)!r}")
                     check(ex.get(315) == "Test Photographer", f"{name}: Artist missing")
                     check(ex.get(33432) == "Copyright Test", f"{name}: Copyright missing")
+                    check_tiff_metadata(ex, name)
         print(f"ok  {name:32s} -> {os.path.getsize(dst):>9,d} bytes")
 
     # 8-bit vs 16-bit sources: the 16-bit TIFF must be accepted and encoded.
@@ -625,6 +649,39 @@ def main():
     rc, out, err = run(["-o", WORK, "--suffix", "_broken", broken])
     check(patched and rc == 0 and os.path.exists(os.path.join(WORK, "broken_exif_broken.jpg")),
           f"broken TIFF ExifIFD pointer should not block decoding: rc={rc} err={err!r}")
+
+    # (c) TIFF with a MakerNote that does not fit the JPEG APP1 budget: only
+    #     the MakerNote is dropped, other EXIF tags survive, and a note is
+    #     logged.
+    big_mn = os.path.join(WORK, "big_makernote.tif")
+    _, _, rich_exif = make_testdata.synthetic_source()
+    big_ex = Image.Exif()
+    big_ex.load(rich_exif)
+    big_ex.get_ifd(0x8769)[37500] = (
+        b"Nikon\x00\x02\x00\x00\x00" + b"\x55" * 70000)
+    tifffile.imwrite(big_mn, np.zeros((48, 64, 3), np.uint8),
+                     photometric="rgb", compression=None,
+                     extratags=make_testdata.tiff_extratags(XMP))
+    make_testdata.inject_exif_into_tiff(big_mn, big_ex.tobytes())
+    rc, out, err = run(["-o", WORK, "--suffix", "_bigmn", big_mn])
+    p_bigmn = os.path.join(WORK, "big_makernote_bigmn.jpg")
+    check(rc == 0 and os.path.exists(p_bigmn),
+          f"oversized MakerNote: rc={rc} err={err!r}")
+    check("MakerNote was omitted because EXIF exceeds the 65533-byte limit" in out,
+          f"oversized MakerNote note missing: {out!r}")
+    if os.path.exists(p_bigmn):
+        with Image.open(p_bigmn) as im:
+            ex = im.getexif()
+            ifd = ex.get_ifd(0x8769)
+            check(ifd.get(42036) == "Test Lens 50mm f/1.8",
+                  "LensModel should survive MakerNote trimming")
+            check(ifd.get(37510) == make_testdata.RICH_USER_COMMENT,
+                  "UserComment should survive MakerNote trimming")
+            check(37500 not in ifd, "oversized MakerNote should be omitted")
+            check(ex.get(18249) == 4,
+                  "Rating should survive MakerNote trimming")
+            check(ex.get_ifd(0x8825).get(18) == "WGS-84",
+                  "GPSMapDatum should survive MakerNote trimming")
 
     # --- 16-bit input really uses 16-bit precision --------------------------
     prec = os.path.join(WORK, "precision")

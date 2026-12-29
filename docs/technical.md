@@ -15,7 +15,7 @@
    - WIC で 1 フレーム目を読み込み、ネイティブのピクセル形式から 8/16bit・RGB/グレーを判定して `24bppRGB` / `48bppRGB` / `8bppGray` / `16bppGray` に変換。
    - 16bit 入力は 16bit のまま保持する。
    - **ICC**: `GetColorContexts` から取得（PNG の iCCP、TIFF のタグ 34675 へのフォールバックあり）。サイズ上限と `acsp` シグネチャを検証。
-   - **EXIF**: JPEG は APP1 の `Exif\0\0` セグメント、PNG は `eXIf` チャンクを取得。TIFF は WIC のメタデータリーダーで IFD0・ExifIFD・GPS・Interop のタグを読み、EXIF APP1（TIFF 構造）を組み立て直す（`exif.cc`）。許可タグのホワイトリスト方式。
+   - **EXIF**: JPEG は APP1 の `Exif\0\0` セグメント、PNG は `eXIf` チャンクを取得。TIFF はクラシック TIFF の IFD を直接解析し（`tiff_exif.cc`）、IFD0 の未知タグ・Rating、ExifIFD / GPS / Interop の全タグ、MakerNote のバイト列を保持した EXIF APP1 を構築する。画像構造タグと IFD1 サムネイルはコピーしない。BigTIFF や解析失敗時は WIC のメタデータリーダーから再構築し `note:` を出す。JPEG の APP1 上限（65,533 バイト）を超える場合は MakerNote → UserComment などの順で省略して `note:` を出す。
    - **XMP**（`exif.cc`）: JPEG は APP1 標準 XMP（`http://ns.adobe.com/xap/1.0/\0`）を 1 パスで EXIF と同時に取得（Extended XMP セグメントは検出時に警告、ペイロードは保持しない）。PNG は `iTXt` の `XML:com.adobe.xmp`（非圧縮のみ、圧縮は警告スキップ）。TIFF は WIC の `/ifd/{ushort=700}`（PROPVARIANT の型ゆれを吸収）→ 取得できなければクラシック TIFF の IFD0 タグ 700 を直接解析（リトル／ビッグ両対応、型 1/2/7。IFD0 とタグ値だけをシーク読み出しするためファイルサイズに依存しない）。上限 16 MiB、超過は警告スキップ。BMP / GIF は EXIF / XMP を取得しない。
    - メタデータは `WICDecodeMetadataCacheOnDemand` で読み、壊れた EXIF / XMP があっても画素のデコードは成功させる。メタデータの警告は `warnings` として `main.cc` に返し、`note: <file>: ...` として出力・ログ記録する。
 3. **出力名の決定**
@@ -45,7 +45,7 @@
 | 上書き | `--no-overwrite` は置換なし移動＋連番リトライ。`overwrite=true` でも入出力が同一ファイルになる場合は出力名を変える。同じ実行に含まれる他の入力や、それ以前に生成した出力とは衝突させず、常に `-1`, `-2` … へ退避する。既存出力がロック／読み取り専用で置換できない場合は一時ロック用のリトライ後に `-1`, `-2` … の別名で保存する |
 | 一時ファイル | GUID ベースのランダム名を `CREATE_NEW` で作成（予測可能な名前・既存ファイルの切り詰めを回避） |
 | パス検証 | `suffix` にパス区切りや不正なファイル名文字を許可しない |
-| サイズ上限 | 画素バッファ 2GiB、ICC は JPEG の 255 マーカー上限（約 16MB）＋`acsp` 検証、XMP は読み込み 16 MiB・JPEG APP1 出力は 65,504 バイト（超過は警告スキップ）、EXIF 1 エントリ 60KB、PNG eXIf 65KB 超はスキップ |
+| サイズ上限 | 画素バッファ 2GiB、ICC は JPEG の 255 マーカー上限（約 16MB）＋`acsp` 検証、XMP は読み込み 16 MiB・JPEG APP1 出力は 65,504 バイト（超過は警告スキップ）、TIFF の直接 EXIF 抽出は APP1 65,533 バイト以下（上限超過時は MakerNote → UserComment などの順で省略）、PNG eXIf 65KB 超はスキップ |
 | メタデータ読み込み | JPEG/PNG のメタデータ（EXIF/XMP）スキャンはファイル先頭 64MB まで、EXIF と XMP を 1 回の読み込み・1 パスで取得。PNG iTXt は各フィールドを境界チェック付きで解析。TIFF タグ 700 は WIC の複数型とクラシック TIFF 直接解析（LE/BE）に対応。WIC の PROPVARIANT は null・巨大配列をガード |
 | 例外安全 | `std::bad_alloc` やファイルシステム例外を捕捉してエラー報告 |
 | 入力形式 | マジックバイトで形式を判定し、WIC のデコーダでデコード。RAW/DNG は非対応 |

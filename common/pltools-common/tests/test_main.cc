@@ -2,9 +2,11 @@
 // Copyright (c) 2026 QQK
 #include <windows.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <utility>
 #include <string>
 #include <vector>
 
@@ -312,6 +314,539 @@ void TestExifAndMetadata() {
   CHECK(warnings.empty());
 }
 
+// ---------------------------------------------------------------------------
+// Synthetic TIFF helpers for direct EXIF extraction tests
+// ---------------------------------------------------------------------------
+
+struct TestTiffEntry {
+  uint16_t tag = 0;
+  uint16_t type = 0;
+  uint32_t count = 0;
+  std::vector<uint8_t> data;
+};
+
+void TestPut16(std::vector<uint8_t>* b, size_t off, uint16_t v, bool le) {
+  if (le) {
+    (*b)[off] = (uint8_t)(v & 0xFF);
+    (*b)[off + 1] = (uint8_t)(v >> 8);
+  } else {
+    (*b)[off] = (uint8_t)(v >> 8);
+    (*b)[off + 1] = (uint8_t)(v & 0xFF);
+  }
+}
+
+void TestPut32(std::vector<uint8_t>* b, size_t off, uint32_t v, bool le) {
+  if (le) {
+    (*b)[off] = (uint8_t)(v & 0xFF);
+    (*b)[off + 1] = (uint8_t)((v >> 8) & 0xFF);
+    (*b)[off + 2] = (uint8_t)((v >> 16) & 0xFF);
+    (*b)[off + 3] = (uint8_t)((v >> 24) & 0xFF);
+  } else {
+    (*b)[off] = (uint8_t)((v >> 24) & 0xFF);
+    (*b)[off + 1] = (uint8_t)((v >> 16) & 0xFF);
+    (*b)[off + 2] = (uint8_t)((v >> 8) & 0xFF);
+    (*b)[off + 3] = (uint8_t)(v & 0xFF);
+  }
+}
+
+uint16_t TestGet16(const uint8_t* b, size_t off, bool le) {
+  if (le) return (uint16_t)(b[off] | ((uint16_t)b[off + 1] << 8));
+  return (uint16_t)(((uint16_t)b[off] << 8) | b[off + 1]);
+}
+
+uint32_t TestGet32(const uint8_t* b, size_t off, bool le) {
+  if (le) {
+    return (uint32_t)b[off] | ((uint32_t)b[off + 1] << 8) |
+           ((uint32_t)b[off + 2] << 16) | ((uint32_t)b[off + 3] << 24);
+  }
+  return ((uint32_t)b[off] << 24) | ((uint32_t)b[off + 1] << 16) |
+         ((uint32_t)b[off + 2] << 8) | b[off + 3];
+}
+
+std::vector<uint8_t> TestBytes16(uint16_t v, bool le) {
+  std::vector<uint8_t> b(2, 0);
+  TestPut16(&b, 0, v, le);
+  return b;
+}
+
+std::vector<uint8_t> TestBytes32(uint32_t v, bool le) {
+  std::vector<uint8_t> b(4, 0);
+  TestPut32(&b, 0, v, le);
+  return b;
+}
+
+std::vector<uint8_t> TestAscii(const std::string& s) {
+  std::vector<uint8_t> b(s.begin(), s.end());
+  b.push_back(0);
+  return b;
+}
+
+std::string TestTrimmed(const std::vector<uint8_t>& data) {
+  std::string s(data.begin(), data.end());
+  while (!s.empty() && s.back() == '\0') s.pop_back();
+  return s;
+}
+
+std::vector<uint8_t> TestRational(uint32_t num, uint32_t den, bool le) {
+  std::vector<uint8_t> b = TestBytes32(num, le);
+  std::vector<uint8_t> d = TestBytes32(den, le);
+  b.insert(b.end(), d.begin(), d.end());
+  return b;
+}
+
+TestTiffEntry TestEntry(uint16_t tag, uint16_t type, uint32_t count,
+                        std::vector<uint8_t> data) {
+  TestTiffEntry e;
+  e.tag = tag;
+  e.type = type;
+  e.count = count;
+  e.data = std::move(data);
+  return e;
+}
+
+TestTiffEntry TestAsciiEntry(uint16_t tag, const std::string& s) {
+  std::vector<uint8_t> b = TestAscii(s);
+  const uint32_t count = (uint32_t)b.size();
+  return TestEntry(tag, 2, count, std::move(b));
+}
+
+void TestSortEntries(std::vector<TestTiffEntry>* v) {
+  std::sort(v->begin(), v->end(),
+            [](const TestTiffEntry& a, const TestTiffEntry& b) {
+              return a.tag < b.tag;
+            });
+}
+
+uint32_t TestTableSize(const std::vector<TestTiffEntry>& v) {
+  return 2 + 12 * (uint32_t)v.size() + 4;
+}
+
+uint32_t TestAlign4(uint32_t v) { return (v + 3u) & ~3u; }
+
+// Builds a classic TIFF with IFD0 at offset 8, nested ExifIFD/GPS/Interop and
+// an optional IFD1 thumbnail referenced from IFD0's next pointer.
+std::vector<uint8_t> BuildSyntheticTiff(bool le,
+                                        std::vector<TestTiffEntry> ifd0,
+                                        std::vector<TestTiffEntry> exif,
+                                        std::vector<TestTiffEntry> gps,
+                                        std::vector<TestTiffEntry> interop,
+                                        bool with_thumbnail) {
+  if (!exif.empty())
+    ifd0.push_back(TestEntry(34665, 4, 1, std::vector<uint8_t>(4, 0)));
+  if (!gps.empty())
+    ifd0.push_back(TestEntry(34853, 4, 1, std::vector<uint8_t>(4, 0)));
+  if (!interop.empty())
+    exif.push_back(TestEntry(40965, 4, 1, std::vector<uint8_t>(4, 0)));
+  std::vector<TestTiffEntry> ifd1;
+  if (with_thumbnail) {
+    ifd1.push_back(TestEntry(256, 4, 1, TestBytes32(1, le)));
+  }
+  TestSortEntries(&ifd0);
+  TestSortEntries(&exif);
+  TestSortEntries(&gps);
+  TestSortEntries(&interop);
+
+  const uint32_t ifd0_off = 8;
+  uint32_t next = ifd0_off + TestTableSize(ifd0);
+  const uint32_t exif_off = exif.empty() ? 0 : next;
+  if (!exif.empty()) next += TestTableSize(exif);
+  const uint32_t gps_off = gps.empty() ? 0 : next;
+  if (!gps.empty()) next += TestTableSize(gps);
+  const uint32_t interop_off = interop.empty() ? 0 : next;
+  if (!interop.empty()) next += TestTableSize(interop);
+  const uint32_t ifd1_off = ifd1.empty() ? 0 : next;
+  if (!ifd1.empty()) next += TestTableSize(ifd1);
+  uint32_t data_off = TestAlign4(next);
+
+  auto patch = [&](std::vector<TestTiffEntry>* v, uint16_t tag,
+                   uint32_t value) {
+    for (TestTiffEntry& e : *v) {
+      if (e.tag == tag) e.data = TestBytes32(value, le);
+    }
+  };
+  patch(&ifd0, 34665, exif_off);
+  patch(&ifd0, 34853, gps_off);
+  patch(&exif, 40965, interop_off);
+
+  std::vector<std::pair<TestTiffEntry*, uint32_t>> values;
+  auto layout = [&](std::vector<TestTiffEntry>* v) {
+    for (TestTiffEntry& e : *v) {
+      if (e.data.size() <= 4) continue;
+      data_off = TestAlign4(data_off);
+      values.push_back({&e, data_off});
+      data_off += (uint32_t)e.data.size();
+    }
+  };
+  layout(&ifd0);
+  layout(&exif);
+  layout(&gps);
+  layout(&interop);
+  layout(&ifd1);
+
+  std::vector<uint8_t> out(data_off, 0);
+  out[0] = le ? 'I' : 'M';
+  out[1] = le ? 'I' : 'M';
+  TestPut16(&out, 2, 42, le);
+  TestPut32(&out, 4, ifd0_off, le);
+
+  auto write_ifd = [&](uint32_t off, const std::vector<TestTiffEntry>& v,
+                       uint32_t next_off) {
+    if (off == 0) return;
+    size_t p = off;
+    TestPut16(&out, p, (uint16_t)v.size(), le);
+    p += 2;
+    for (const TestTiffEntry& e : v) {
+      TestPut16(&out, p, e.tag, le);
+      TestPut16(&out, p + 2, e.type, le);
+      TestPut32(&out, p + 4, e.count, le);
+      if (e.data.size() <= 4) {
+        std::memcpy(out.data() + p + 8, e.data.data(), e.data.size());
+      } else {
+        uint32_t value_off = 0;
+        for (const auto& item : values) {
+          if (item.first == &e) value_off = item.second;
+        }
+        TestPut32(&out, p + 8, value_off, le);
+      }
+      p += 12;
+    }
+    TestPut32(&out, p, next_off, le);
+  };
+  write_ifd(ifd0_off, ifd0, ifd1_off);
+  write_ifd(exif_off, exif, 0);
+  write_ifd(gps_off, gps, 0);
+  write_ifd(interop_off, interop, 0);
+  write_ifd(ifd1_off, ifd1, 0);
+  for (const auto& item : values) {
+    std::memcpy(out.data() + item.second, item.first->data.data(),
+                item.first->data.size());
+  }
+  return out;
+}
+
+struct ExifTestView {
+  const uint8_t* tiff = nullptr;
+  size_t size = 0;
+  bool le = true;
+  uint32_t ifd0 = 0;
+
+  bool Init(const std::vector<uint8_t>& exif) {
+    if (exif.size() < 6 + 8 || std::memcmp(exif.data(), "Exif\0\0", 6) != 0)
+      return false;
+    tiff = exif.data() + 6;
+    size = exif.size() - 6;
+    if (tiff[0] == 'I' && tiff[1] == 'I') {
+      le = true;
+    } else if (tiff[0] == 'M' && tiff[1] == 'M') {
+      le = false;
+    } else {
+      return false;
+    }
+    if (TestGet16(tiff, 2, le) != 42) return false;
+    ifd0 = TestGet32(tiff, 4, le);
+    return ifd0 >= 8 && ifd0 + 2 <= size;
+  }
+
+  bool Find(uint32_t ifd_off, uint16_t tag, uint16_t* type, uint32_t* count,
+            std::vector<uint8_t>* data) const {
+    if (ifd_off + 2 > size) return false;
+    const uint32_t n = TestGet16(tiff, ifd_off, le);
+    for (uint32_t i = 0; i < n; ++i) {
+      const size_t e = ifd_off + 2 + (size_t)i * 12;
+      if (e + 12 > size) return false;
+      if (TestGet16(tiff, e, le) != tag) continue;
+      const uint16_t t = TestGet16(tiff, e + 2, le);
+      const uint32_t c = TestGet32(tiff, e + 4, le);
+      size_t ts = 1;
+      switch (t) {
+        case 3:
+        case 8:
+          ts = 2;
+          break;
+        case 4:
+        case 9:
+        case 11:
+          ts = 4;
+          break;
+        case 5:
+        case 10:
+        case 12:
+          ts = 8;
+          break;
+        default:
+          ts = 1;
+          break;
+      }
+      const size_t bytes = (size_t)c * ts;
+      if (bytes <= 4) {
+        data->assign(tiff + e + 8, tiff + e + 8 + bytes);
+      } else {
+        const uint32_t off = TestGet32(tiff, e + 8, le);
+        if ((size_t)off + bytes > size) return false;
+        data->assign(tiff + off, tiff + off + bytes);
+      }
+      if (type) *type = t;
+      if (count) *count = c;
+      return true;
+    }
+    return false;
+  }
+
+  uint32_t Pointer(uint32_t ifd_off, uint16_t tag) const {
+    uint16_t type = 0;
+    uint32_t count = 0;
+    std::vector<uint8_t> data;
+    if (!Find(ifd_off, tag, &type, &count, &data) || data.size() != 4)
+      return 0;
+    return TestGet32(data.data(), 0, le);
+  }
+
+  uint32_t NextIfd(uint32_t ifd_off) const {
+    if (ifd_off + 2 > size) return 0;
+    const uint32_t n = TestGet16(tiff, ifd_off, le);
+    const size_t pos = ifd_off + 2 + (size_t)n * 12;
+    if (pos + 4 > size) return 0;
+    return TestGet32(tiff, pos, le);
+  }
+};
+
+bool WriteSparseIfdAt(const std::wstring& path, uint64_t ifd_off, bool le) {
+  std::vector<uint8_t> header(8, 0);
+  header[0] = le ? 'I' : 'M';
+  header[1] = le ? 'I' : 'M';
+  TestPut16(&header, 2, 42, le);
+  TestPut32(&header, 4, (uint32_t)ifd_off, le);
+  const std::string make = "NIKON";
+  std::vector<uint8_t> ascii = TestAscii(make);
+  const uint32_t entry_count = 1;
+  const uint64_t table_off = ifd_off;
+  const uint64_t data_off = ifd_off + 2 + 12 + 4;
+  std::vector<uint8_t> table(2 + 12 + 4, 0);
+  TestPut16(&table, 0, (uint16_t)entry_count, le);
+  TestPut16(&table, 2, 271, le);
+  TestPut16(&table, 4, 2, le);
+  TestPut32(&table, 6, (uint32_t)ascii.size(), le);
+  TestPut32(&table, 10, (uint32_t)data_off, le);
+  TestPut32(&table, 14, 0, le);
+
+  HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
+                         FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (h == INVALID_HANDLE_VALUE) return false;
+  auto write_at = [&](uint64_t off, const std::vector<uint8_t>& bytes) {
+    LARGE_INTEGER pos;
+    pos.QuadPart = (LONGLONG)off;
+    if (!SetFilePointerEx(h, pos, nullptr, FILE_BEGIN)) return false;
+    DWORD written = 0;
+    return WriteFile(h, bytes.data(), (DWORD)bytes.size(), &written, nullptr) &&
+           written == bytes.size();
+  };
+  bool ok = write_at(0, header) && write_at(table_off, table) &&
+            write_at(data_off, ascii);
+  CloseHandle(h);
+  return ok;
+}
+
+void TestTiffExifExtraction() {
+  using namespace pl;
+  TempDir dir;
+  const bool le = true;
+  const std::vector<uint8_t> maker_note = {
+      0x4E, 0x69, 0x6B, 0x6F, 0x6E, 0x00, 0x02, 0x00, 0x00, 0x00,
+      0x49, 0x49, 0x2A, 0x00, 0x08, 0x00, 0x00, 0x00, 0xAB};
+  const std::vector<uint8_t> unknown_value = {1, 2, 3, 4, 5, 6, 7};
+
+  auto make_source = [&](bool little, bool with_thumbnail) {
+    std::vector<TestTiffEntry> ifd0 = {
+        TestAsciiEntry(271, "NIKON CORPORATION"),
+        TestAsciiEntry(272, "NIKON Z 6_2"),
+        TestEntry(274, 3, 1, TestBytes16(1, little)),
+        TestEntry(282, 5, 1, TestRational(300, 1, little)),
+        TestEntry(296, 3, 1, TestBytes16(2, little)),
+        TestEntry(18246, 3, 1, TestBytes16(0, little)),  // RatingPercent
+        TestEntry(18249, 3, 1, TestBytes16(5, little)),  // Rating
+        TestEntry(65000, 7, (uint32_t)unknown_value.size(), unknown_value),
+        TestEntry(256, 4, 1, TestBytes32(6048, little)),   // structural
+        TestEntry(273, 4, 1, TestBytes32(999999, little)), // StripOffsets
+        TestEntry(700, 1, 4, {'<', 'x', '>', 0}),          // XMP
+    };
+    std::vector<TestTiffEntry> exif = {
+        TestEntry(37500, 7, (uint32_t)maker_note.size(), maker_note),
+        TestAsciiEntry(42036, "NIKKOR Z 24-70mm f/4 S"),
+        TestAsciiEntry(37510, "comment"),
+        TestEntry(36864, 7, 4, {'0', '2', '3', '0'}),
+    };
+    std::vector<TestTiffEntry> gps = {
+        TestAsciiEntry(1, "N"),
+        TestAsciiEntry(18, "WGS-84"),
+    };
+    std::vector<TestTiffEntry> interop = {TestAsciiEntry(1, "R98")};
+    return BuildSyntheticTiff(little, ifd0, exif, gps, interop,
+                              with_thumbnail);
+  };
+
+  for (bool little : {true, false}) {
+    const std::wstring path =
+        dir.file(little ? L"rich_le.tif" : L"rich_be.tif");
+    CHECK(WriteBytes(path, make_source(little, true)));
+    std::vector<uint8_t> exif;
+    std::vector<std::string> warnings;
+    const TiffExifStatus st = ExtractExifFromTiffFile(
+        path, kMaxJpegExifBytes, &exif, &warnings);
+    CHECK(st == TiffExifStatus::kOk);
+    CHECK(IsValidExifPayload(exif));
+    CHECK(warnings.empty());
+    ExifTestView v;
+    CHECK(v.Init(exif));
+    CHECK(v.le == little);
+    CHECK(v.NextIfd(v.ifd0) == 0);
+    std::vector<uint8_t> data;
+    uint16_t type = 0;
+    uint32_t count = 0;
+    CHECK(v.Find(v.ifd0, 271, &type, &count, &data));
+    CHECK(TestTrimmed(data) == "NIKON CORPORATION");
+    CHECK(v.Find(v.ifd0, 18249, &type, &count, &data));
+    CHECK(data == TestBytes16(5, little));
+    CHECK(v.Find(v.ifd0, 65000, &type, &count, &data));
+    CHECK(data == unknown_value);
+    CHECK(v.Find(v.ifd0, 282, &type, &count, &data));
+    CHECK(data == TestRational(300, 1, little));
+    CHECK(!v.Find(v.ifd0, 256, &type, &count, &data));
+    CHECK(!v.Find(v.ifd0, 273, &type, &count, &data));
+    CHECK(!v.Find(v.ifd0, 700, &type, &count, &data));
+    const uint32_t exif_off = v.Pointer(v.ifd0, 34665);
+    CHECK(exif_off != 0);
+    CHECK(v.Find(exif_off, 42036, &type, &count, &data));
+    CHECK(TestTrimmed(data) == "NIKKOR Z 24-70mm f/4 S");
+    CHECK(v.Find(exif_off, 37510, &type, &count, &data));
+    CHECK(TestTrimmed(data) == "comment");
+    CHECK(v.Find(exif_off, 37500, &type, &count, &data));
+    CHECK(data == maker_note);
+    const uint32_t gps_off = v.Pointer(v.ifd0, 34853);
+    CHECK(gps_off != 0);
+    CHECK(v.Find(gps_off, 18, &type, &count, &data));
+    CHECK(TestTrimmed(data) == "WGS-84");
+    const uint32_t interop_off = v.Pointer(exif_off, 40965);
+    CHECK(interop_off != 0);
+    CHECK(v.Find(interop_off, 1, &type, &count, &data));
+    CHECK(TestTrimmed(data) == "R98");
+
+    // Too small for the full payload: MakerNote is dropped first.
+    std::vector<uint8_t> trimmed;
+    std::vector<std::string> trim_warnings;
+    const size_t limit = exif.size() - 1;
+    const TiffExifStatus tst =
+        ExtractExifFromTiffFile(path, limit, &trimmed, &trim_warnings);
+    CHECK(tst == TiffExifStatus::kOk);
+    CHECK(trimmed.size() <= limit);
+    CHECK(IsValidExifPayload(trimmed));
+    CHECK(!trim_warnings.empty());
+    if (!trim_warnings.empty()) {
+      CHECK(trim_warnings[0].find("MakerNote was omitted") !=
+            std::string::npos);
+    }
+    ExifTestView tv;
+    CHECK(tv.Init(trimmed));
+    const uint32_t texif_off = tv.Pointer(tv.ifd0, 34665);
+    CHECK(texif_off != 0);
+    CHECK(!tv.Find(texif_off, 37500, &type, &count, &data));
+    CHECK(tv.Find(texif_off, 42036, &type, &count, &data));
+
+    // Tiny limit: everything is dropped and the result is kTooLarge.
+    std::vector<uint8_t> tiny;
+    std::vector<std::string> tiny_warnings;
+    const TiffExifStatus too_small =
+        ExtractExifFromTiffFile(path, 20, &tiny, &tiny_warnings);
+    CHECK(too_small == TiffExifStatus::kTooLarge);
+    CHECK(tiny.empty());
+    CHECK(!tiny_warnings.empty());
+  }
+
+  // Unknown field types are skipped with a warning, other tags survive.
+  {
+    std::vector<TestTiffEntry> ifd0 = {
+        TestEntry(65001, 99, 1, {0x11}),
+        TestAsciiEntry(271, "NIKON"),
+    };
+    const std::wstring path = dir.file(L"unknown_type.tif");
+    CHECK(WriteBytes(path,
+                     BuildSyntheticTiff(le, ifd0, {}, {}, {}, false)));
+    std::vector<uint8_t> exif;
+    std::vector<std::string> warnings;
+    CHECK(ExtractExifFromTiffFile(path, kMaxJpegExifBytes, &exif, &warnings) ==
+          TiffExifStatus::kOk);
+    CHECK(!warnings.empty());
+    ExifTestView v;
+    CHECK(v.Init(exif));
+    std::vector<uint8_t> data;
+    CHECK(v.Find(v.ifd0, 271, nullptr, nullptr, &data));
+    CHECK(!v.Find(v.ifd0, 65001, nullptr, nullptr, &data));
+  }
+
+  // Structural-only TIFF: no EXIF metadata.
+  {
+    std::vector<TestTiffEntry> ifd0 = {
+        TestEntry(256, 4, 1, TestBytes32(10, le)),
+        TestEntry(257, 4, 1, TestBytes32(10, le)),
+    };
+    const std::wstring path = dir.file(L"no_exif.tif");
+    CHECK(WriteBytes(path,
+                     BuildSyntheticTiff(le, ifd0, {}, {}, {}, false)));
+    std::vector<uint8_t> exif;
+    CHECK(ExtractExifFromTiffFile(path, kMaxJpegExifBytes, &exif, nullptr) ==
+          TiffExifStatus::kNone);
+    CHECK(exif.empty());
+  }
+
+  // IFD0 beyond the 64 MiB prefix limit must still be reachable.
+  {
+    const std::wstring path = dir.file(L"sparse_large_offset.tif");
+    const uint64_t ifd_off = 70ull << 20;
+    CHECK(WriteSparseIfdAt(path, ifd_off, le));
+    std::vector<uint8_t> exif;
+    std::vector<std::string> warnings;
+    CHECK(ExtractExifFromTiffFile(path, kMaxJpegExifBytes, &exif, &warnings) ==
+          TiffExifStatus::kOk);
+    ExifTestView v;
+    CHECK(v.Init(exif));
+    std::vector<uint8_t> data;
+    CHECK(v.Find(v.ifd0, 271, nullptr, nullptr, &data));
+    CHECK(TestTrimmed(data) == "NIKON");
+  }
+
+  // BigTIFF is reported as unsupported so callers can use the WIC fallback.
+  {
+    const std::wstring path = dir.file(L"big.tif");
+    CHECK(WriteBytes(path, {'I', 'I', 43, 0, 8, 0, 0, 0, 0, 0, 0, 0}));
+    std::vector<uint8_t> exif;
+    CHECK(ExtractExifFromTiffFile(path, kMaxJpegExifBytes, &exif, nullptr) ==
+          TiffExifStatus::kUnsupported);
+  }
+
+  // Malformed inputs do not crash and return a safe status.
+  {
+    std::vector<uint8_t> exif;
+    CHECK(ExtractExifFromTiffFile(dir.file(L"missing.tif"),
+                                  kMaxJpegExifBytes, &exif, nullptr) ==
+          TiffExifStatus::kMalformed);
+    const std::wstring empty = dir.file(L"empty.tif");
+    CHECK(WriteBytes(empty, {}));
+    CHECK(ExtractExifFromTiffFile(empty, kMaxJpegExifBytes, &exif, nullptr) ==
+          TiffExifStatus::kMalformed);
+    std::vector<uint8_t> bad_header = {'I', 'I', 42, 0, 0xFF, 0xFF, 0xFF,
+                                       0xFF};
+    const std::wstring bad = dir.file(L"bad_offset.tif");
+    CHECK(WriteBytes(bad, bad_header));
+    CHECK(ExtractExifFromTiffFile(bad, kMaxJpegExifBytes, &exif, nullptr) ==
+          TiffExifStatus::kMalformed);
+    std::vector<uint8_t> huge_count = {'I', 'I', 42, 0, 8, 0, 0, 0,
+                                       0xFF, 0xFF};
+    const std::wstring huge = dir.file(L"huge_count.tif");
+    CHECK(WriteBytes(huge, huge_count));
+    CHECK(ExtractExifFromTiffFile(huge, kMaxJpegExifBytes, &exif, nullptr) ==
+          TiffExifStatus::kMalformed);
+  }
+}
+
 void TestBatchReservations() {
   TempDir dir;
   const std::wstring input = dir.file(L"input.tif");
@@ -409,6 +944,7 @@ int main() {
   TestPath();
   TestAtomicWrite();
   TestExifAndMetadata();
+  TestTiffExifExtraction();
   TestBatchReservations();
   TestWicHelpers();
   if (g_failures != 0) {

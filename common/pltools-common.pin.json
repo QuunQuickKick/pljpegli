@@ -1,8 +1,8 @@
 {
     "schema":  1,
     "project":  "pltools-common",
-    "version":  "0.3.0",
-    "commit":  "33886160fd6cc3c6dc4e335b19b4ef633a792b60",
+    "version":  "0.4.0",
+    "commit":  "dd4b0cac831600567b7b9f03139c0a2d50c353eb",
     "repository":  "https://github.com/QuunQuickKick/plcommon.git",
     "files":  [
                   {
@@ -15,11 +15,11 @@
                   },
                   {
                       "path":  "CHANGELOG.md",
-                      "sha256":  "0b09ebb56f942daf36253689d98ac69895b30bf03bc0f891eccf13a95f33ae4b"
+                      "sha256":  "371baf0400dda07a486f8696110e0ea7b604e3f680864cbb55f6a5fdc1b9aafe"
                   },
                   {
                       "path":  "CMakeLists.txt",
-                      "sha256":  "bb605a2bf0d0792416ee63e61b8e20dd3bcd8411afd348f200742648197ff17a"
+                      "sha256":  "aa91f514dca16c91a97c7ea7779ad2f378c24f266ea6f37e7f5b3be4660a2f73"
                   },
                   {
                       "path":  "CONTRIBUTING.md",
@@ -39,7 +39,7 @@
                   },
                   {
                       "path":  "include/pl/exif.h",
-                      "sha256":  "2be70c68778fb592a657cb758ae9166bafed849f7da3a76edeac45cb80f6e630"
+                      "sha256":  "33f7e394a8783a62f3a60305b8da5caca1b3793b3701922567e52cea749b5c0e"
                   },
                   {
                       "path":  "include/pl/file_io.h",
@@ -71,7 +71,7 @@
                   },
                   {
                       "path":  "README.md",
-                      "sha256":  "c451bde97a77851899760b1988caafd357b7983ff0fc120c0f7b00e687f090c7"
+                      "sha256":  "571d228ce0bd8b7c6f61f913ebf5379b2fe3b81b72d1a7fb208ee2815f68f5f9"
                   },
                   {
                       "path":  "SECURITY.md",
@@ -110,12 +110,16 @@
                       "sha256":  "f264938a25dd448b4ed12cdbba35aee939a18e1c7a074a16e2558268fdeefa56"
                   },
                   {
+                      "path":  "src/tiff_exif.cc",
+                      "sha256":  "f80ca1d6bad9726ac50bfb47ccfd6171e65e0f6ad39572f56c0643a2f2b10a66"
+                  },
+                  {
                       "path":  "src/wic.cc",
                       "sha256":  "75f7297bcd023b347d6bd9fd067532369287421d7ddb4499dcfd2a443fc13708"
                   },
                   {
                       "path":  "tests/test_main.cc",
-                      "sha256":  "3dd9508eab35efaeeed94338597f6367c421d95ab0cbc2659971eb9d99e12e1d"
+                      "sha256":  "11a9a27e287d5ee47fd149ce5dbcf3f6a32103ba073ab7dccd9940945b28e227"
                   },
                   {
                       "path":  "tests/test-import-scripts.ps1",
@@ -131,7 +135,7 @@
                   },
                   {
                       "path":  "VERSION",
-                      "sha256":  "d915cc95d6ca8f47ae297713ed46d4e5c5d99ddd29fc3c61e263bdf305f2b5b0"
+                      "sha256":  "40b8eb4000a913a7791090535f291d3d369874162a89ef3c9e3d4e887a1b9e79"
                   }
               ]
 }

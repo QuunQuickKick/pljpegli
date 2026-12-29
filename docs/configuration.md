@@ -11,7 +11,7 @@
 | `chroma` | `444` | クロマサブサンプリング: `444`（最高画質・jpegli 既定）/ `440` / `422` / `420`（最小サイズ）。 |
 | `progressive` | `2` | プログレッシブ段階 0〜2。0 = ベースライン（sequential）。 |
 | `adaptive_quantization` | `true` | 適応量子化。通常は有効のまま。 |
-| `keep_exif` | `true` | 元画像の EXIF を JPEG にコピー。 |
+| `keep_exif` | `true` | 元画像の EXIF を JPEG にコピー。TIFF はクラシック TIFF の IFD を直接解析し、IFD0 の未知タグ・Rating、ExifIFD / GPS / Interop の全タグ、MakerNote のバイト列を保持する（画像構造タグと IFD1 サムネイルは除く）。BigTIFF・解析失敗時は WIC 再構築にフォールバックして `note:` を出す。JPEG の APP1 上限（65,533 バイト）を超える場合は MakerNote → UserComment などの順で省略して `note:` を出す。 |
 | `keep_icc` | `true` | 元画像の ICC プロファイルをそのまま埋め込む。 |
 | `keep_xmp` | `true` | 元画像の XMP を JPEG APP1 セグメント（`http://ns.adobe.com/xap/1.0/\0` + XMP 本体）として埋め込む。XMP 本体 65,504 バイトまで。取得元は TIFF タグ 700、PNG の非圧縮 iTXt（`XML:com.adobe.xmp`）、JPEG の標準 APP1 XMP。圧縮 iTXt・Extended XMP・65,504 バイト超は警告してスキップ。BMP / GIF からは取得しない。 |
 | `outdir` | （空） | 出力先フォルダ。空 = 入力と同じフォルダ。環境変数（`%USERPROFILE%` など）展開可。相対パスは exe のフォルダ基準。存在しないフォルダは自動作成。 |

@@ -4,6 +4,22 @@
 共通コアの公開ヘッダーと振る舞いの変更は SemVer に従います。ツールは固定コミットを
 明示的に更新します。
 
+## 0.4.0 - 2026-12-30
+
+### 追加
+
+- `pl/exif.h` に `ExtractExifFromTiffFile()` と `TiffExifStatus` を追加。
+  クラシック TIFF の IFD を直接読み、IFD0 の未知タグ・Rating、
+  ExifIFD / GPS / Interop の全タグ、MakerNote のバイト列を保持した
+  EXIF APP1 ペイロードを構築する。画像構造タグと IFD1 サムネイルは除外する。
+- 上限超過時は MakerNote → UserComment などの順で縮退し、`warnings` に理由を返す。
+- BigTIFF や壊れた TIFF は `kUnsupported` / `kMalformed` を返し、呼び出し側で
+  WIC 再構築へフォールバックできるようにした。
+
+### 変更
+
+- 上記の直接 TIFF 抽出に対する単体テストを追加。
+
 ## 0.3.0 - 2026-12-30
 
 ### 追加

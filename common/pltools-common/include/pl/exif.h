@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright (c) 2026 QQK
 //
-// EXIF / XMP metadata extraction (JPEG APP1, PNG eXIf/iTXt) and TIFF -> EXIF
-// APP1 rebuilding from WIC metadata.
+// EXIF / XMP metadata extraction (JPEG APP1, PNG eXIf/iTXt), direct classic
+// TIFF extraction, and TIFF -> EXIF APP1 rebuilding from WIC metadata.
 #pragma once
 
 #include <windows.h>
@@ -19,6 +19,33 @@ enum class XmpStatus {
   kOk,        // XMP stored in *out
   kTooLarge,  // XMP present but larger than kMaxXmpBytes
 };
+
+// Safety upper bound for an EXIF payload in formats without the JPEG APP1
+// segment limit. Larger payloads are trimmed or skipped with a warning.
+constexpr size_t kMaxExifBytes = 16u << 20;  // 16 MiB
+
+// Maximum JPEG APP1 payload (including the "Exif\0\0" prefix).
+constexpr size_t kMaxJpegExifBytes = 65533;
+
+enum class TiffExifStatus {
+  kNone,         // no EXIF metadata present
+  kOk,           // EXIF stored in *out
+  kUnsupported,  // BigTIFF or otherwise unsupported structure (use WIC)
+  kMalformed,    // invalid structure (caller may fall back to WIC)
+  kTooLarge,     // larger than max_bytes even after trimming
+};
+
+// Extracts EXIF metadata directly from a classic TIFF file and returns a
+// complete APP1 payload ("Exif\0\0" + TIFF) in *out. Unlike BuildExifFromWic,
+// this keeps IFD0 tags, ExifIFD/GPS/Interop tags and the MakerNote blob
+// byte-for-byte. Image structure tags and the IFD1 thumbnail are omitted.
+// `max_bytes` is the total payload budget (including the "Exif\0\0" prefix),
+// clamped to kMaxExifBytes. When the payload is too large, bulky tags are
+// dropped in a fixed order and reported through `warnings`.
+TiffExifStatus ExtractExifFromTiffFile(const std::wstring& path,
+                                       size_t max_bytes,
+                                       std::vector<uint8_t>* exif,
+                                       std::vector<std::string>* warnings);
 
 struct JpegMarkerPresence {
   bool exif = false;

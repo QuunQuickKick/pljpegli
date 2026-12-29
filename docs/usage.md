@@ -115,7 +115,7 @@ temp_suffixes=_DxO, _openWith, _NewSuffix
 
 | 入力形式 | ICC | EXIF | XMP |
 |---|---|---|---|
-| **TIFF**（8/16bit、先頭フレーム） | WIC のカラープロファイル（空なら WIC 経由でタグ 34675） | WIC メタデータから APP1 を再構築（対応タグは限定、65KB 超で一部タグを省略） | タグ 700（WIC、取れなければクラシック TIFF の IFD0 を直接解析。リトル／ビッグ両対応） |
+| **TIFF**（8/16bit、先頭フレーム） | WIC のカラープロファイル（空なら WIC 経由でタグ 34675） | クラシック TIFF の IFD を直接解析して APP1 を構築（IFD0 の未知タグ・Rating、ExifIFD / GPS / Interop、MakerNote を保持。画像構造タグと IFD1 サムネイルは除く。BigTIFF・解析失敗時は WIC 再構築。65,533 バイト超は MakerNote などから省略して `note:`） | タグ 700（WIC、取れなければクラシック TIFF の IFD0 を直接解析。リトル／ビッグ両対応） |
 | **PNG**（8/16bit） | WIC（空なら WIC 経由で iCCP） | `eXIf` チャンク（65,533 バイトまで） | 非圧縮 iTXt の `XML:com.adobe.xmp` のみ。圧縮 iTXt は警告してスキップ |
 | **JPEG** | WIC（APP2） | APP1 `Exif\0\0`（最初の 1 つ） | APP1 標準 XMP（最初の 1 つ）。Extended XMP は警告を出して無視 |
 | **BMP** | WIC が返す場合のみ（V5 埋め込みプロファイル） | なし | なし |
