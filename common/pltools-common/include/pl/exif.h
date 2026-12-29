@@ -63,6 +63,14 @@ JpegMarkerPresence ScanJpegMarkers(const std::vector<uint8_t>& jpeg);
 bool BuildExifFromWic(IWICMetadataQueryReader* root,
                       std::vector<uint8_t>* out);
 
+// Validates a classic TIFF/EXIF structure by checking the byte order, magic,
+// IFD0 offset and bounds of the IFD0 entry table and the next-IFD pointer.
+// It does not validate individual tag payloads.
+bool IsValidExifTiff(const uint8_t* tiff, size_t size);
+
+// Same validation for a complete JPEG APP1 payload ("Exif\0\0" + TIFF).
+bool IsValidExifPayload(const std::vector<uint8_t>& exif_payload);
+
 // Reads the EXIF Orientation tag (IFD0 tag 274) from an APP1 payload
 // ("Exif\0\0" + TIFF). Returns 1 (identity) when absent or malformed.
 uint8_t ExifOrientation(const std::vector<uint8_t>& exif_payload);

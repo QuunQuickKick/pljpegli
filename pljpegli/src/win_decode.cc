@@ -10,6 +10,7 @@
 #include <new>
 
 #include "pl/exif.h"
+#include "pl/wic.h"
 
 using Microsoft::WRL::ComPtr;
 
@@ -55,38 +56,6 @@ const wchar_t* ContainerName(Container c) {
     default:
       return L"image";
   }
-}
-
-bool IsGrayFormat(const WICPixelFormatGUID& g) {
-  return g == GUID_WICPixelFormat8bppGray ||
-         g == GUID_WICPixelFormat16bppGray ||
-         g == GUID_WICPixelFormat16bppGrayFixedPoint ||
-         g == GUID_WICPixelFormat16bppGrayHalf ||
-         g == GUID_WICPixelFormat32bppGrayFloat ||
-         g == GUID_WICPixelFormat32bppGrayFixedPoint;
-}
-
-bool IsDeepFormat(const WICPixelFormatGUID& g) {
-  return g == GUID_WICPixelFormat16bppGray ||
-         g == GUID_WICPixelFormat16bppGrayFixedPoint ||
-         g == GUID_WICPixelFormat16bppGrayHalf ||
-         g == GUID_WICPixelFormat32bppGrayFloat ||
-         g == GUID_WICPixelFormat32bppGrayFixedPoint ||
-         g == GUID_WICPixelFormat48bppRGB ||
-         g == GUID_WICPixelFormat48bppRGBFixedPoint ||
-         g == GUID_WICPixelFormat48bppRGBHalf ||
-         g == GUID_WICPixelFormat64bppRGB ||
-         g == GUID_WICPixelFormat64bppRGBA ||
-         g == GUID_WICPixelFormat64bppPRGBA ||
-         g == GUID_WICPixelFormat64bppRGBAFixedPoint ||
-         g == GUID_WICPixelFormat64bppRGBAHalf ||
-         g == GUID_WICPixelFormat64bppRGBFixedPoint ||
-         g == GUID_WICPixelFormat64bppRGBHalf ||
-         g == GUID_WICPixelFormat128bppRGBAFloat ||
-         g == GUID_WICPixelFormat128bppRGBFloat ||
-         g == GUID_WICPixelFormat128bppPRGBAFloat ||
-         g == GUID_WICPixelFormat128bppRGBAFixedPoint ||
-         g == GUID_WICPixelFormat128bppRGBFixedPoint;
 }
 
 std::wstring FormatHr(const wchar_t* what, HRESULT hr) {
@@ -206,8 +175,10 @@ bool DecodeImageWithWic(IWICImagingFactory* factory, const std::wstring& path,
     *err = FormatHr(L"WIC GetPixelFormat", hr);
     return false;
   }
-  const bool gray = IsGrayFormat(native);
-  const bool deep = IsDeepFormat(native);
+  const bool gray =
+      pl::IsWicGrayPixelFormat(native) ||
+      pl::ProbeWicGrayscaleHint(path) == pl::WicGrayscaleHint::kGray;
+  const bool deep = pl::IsWicDeepPixelFormat(native);
 
   WICPixelFormatGUID target;
   if (gray) {

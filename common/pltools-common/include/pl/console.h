@@ -13,6 +13,11 @@
 
 namespace pl {
 
+// Shows a foreground message box. Callers decide when a dialog is appropriate
+// (for example only when no console is attached and gui_errors is enabled).
+void ShowMessageBox(const std::wstring& title, const std::wstring& message,
+                    bool is_error);
+
 class Output {
  public:
   Output() = default;

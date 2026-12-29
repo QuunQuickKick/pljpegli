@@ -25,7 +25,7 @@
 4. **エンコード（`encode.cc`）**
    - libjpegli の C API を直接呼び出す。
    - 入力形式 `UINT8` / `UINT16`、サブサンプリング（444/440/422/420）、`quality` → 距離変換または `distance`、適応量子化、プログレッシブ段階、ハフマン最適化を設定。
-   - ICC があれば CICP 転送関数タグを調べて反映し、`jpegli_write_icc_profile`（APP2）で埋め込む。XMP は APP1（`http://ns.adobe.com/xap/1.0/\0` 29 バイト + XMP 本体、合計 65,533 バイトまで）を `jpegli_write_marker` で埋め込み、上限超過は警告してスキップする。EXIF は `jpegli_write_marker`（APP1）で埋め込む。マーカー順は ICC → XMP → EXIF。
+   - ICC があれば CICP 転送関数タグを調べて反映し、`jpegli_write_icc_profile`（APP2）で埋め込む。XMP は APP1（`http://ns.adobe.com/xap/1.0/\0` 29 バイト + XMP 本体、合計 65,533 バイトまで）を `jpegli_write_marker` で埋め込み、上限超過は警告してスキップする。EXIF は TIFF ヘッダーに加えて IFD0 の範囲と次 IFD ポインターまで検証し、問題があれば警告してスキップしてから `jpegli_write_marker`（APP1）で埋め込む。マーカー順は ICC → XMP → EXIF。
 5. **書き込みと後片付け（`ProcessFile`）**
    - 出力先フォルダが無ければ作成。GUID ベースのランダムな一時名を `CREATE_NEW` で作成し、書き込み・`FlushFileBuffers` 後に `MoveFileExW` で本番ファイルへ移動（原子的置き換え）。
    - `MoveFileExW` がアクセス拒否／共有違反／ロック違反で失敗した場合は 60ms 間隔で最大 4 回試行する（最大約 180ms。ウイルス対策・インデクサ・同期クライアント等の一時ロック対策）。
@@ -42,7 +42,7 @@
 | 項目 | 内容 |
 |---|---|
 | 入出力の同一判定 | `GetFullPathNameW` による正規化比較に加え、既存ファイルは `GetFileInformationByHandle` のボリュームシリアル＋ファイル ID で比較（ハードリンク・シンボリックリンク・`.` や相対パスの別表記に対応） |
-| 上書き | `--no-overwrite` は置換なし移動＋連番リトライ。`overwrite=true` でも入出力が同一ファイルになる場合は出力名を変える。既存出力がロック／読み取り専用で置換できない場合は一時ロック用のリトライ後に `-1`, `-2` … の別名で保存する |
+| 上書き | `--no-overwrite` は置換なし移動＋連番リトライ。`overwrite=true` でも入出力が同一ファイルになる場合は出力名を変える。同じ実行に含まれる他の入力や、それ以前に生成した出力とは衝突させず、常に `-1`, `-2` … へ退避する。既存出力がロック／読み取り専用で置換できない場合は一時ロック用のリトライ後に `-1`, `-2` … の別名で保存する |
 | 一時ファイル | GUID ベースのランダム名を `CREATE_NEW` で作成（予測可能な名前・既存ファイルの切り詰めを回避） |
 | パス検証 | `suffix` にパス区切りや不正なファイル名文字を許可しない |
 | サイズ上限 | 画素バッファ 2GiB、ICC は JPEG の 255 マーカー上限（約 16MB）＋`acsp` 検証、XMP は読み込み 16 MiB・JPEG APP1 出力は 65,504 バイト（超過は警告スキップ）、EXIF 1 エントリ 60KB、PNG eXIf 65KB 超はスキップ |

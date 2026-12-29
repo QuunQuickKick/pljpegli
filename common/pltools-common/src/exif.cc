@@ -900,6 +900,43 @@ bool BuildExifFromWic(IWICMetadataQueryReader* root,
   return true;
 }
 
+bool IsValidExifTiff(const uint8_t* tiff, size_t size) {
+  if (!tiff || size < 14) return false;
+  bool little_endian = false;
+  if (tiff[0] == 'I' && tiff[1] == 'I') {
+    little_endian = true;
+  } else if (!(tiff[0] == 'M' && tiff[1] == 'M')) {
+    return false;
+  }
+  auto u16 = [&](const uint8_t* p) -> uint32_t {
+    if (little_endian) return (uint32_t)p[0] | ((uint32_t)p[1] << 8);
+    return ((uint32_t)p[0] << 8) | p[1];
+  };
+  auto u32 = [&](const uint8_t* p) -> uint32_t {
+    if (little_endian) {
+      return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
+             ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+    }
+    return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) |
+           ((uint32_t)p[2] << 8) | p[3];
+  };
+  if (u16(tiff + 2) != 42) return false;
+  const uint64_t ifd0 = u32(tiff + 4);
+  if (ifd0 < 8 || ifd0 + 2 > size) return false;
+  const uint32_t count = u16(tiff + ifd0);
+  if (count == 0 || count > 4096) return false;
+  const uint64_t ifd_end = ifd0 + 2 + (uint64_t)count * 12 + 4;
+  return ifd_end <= size;
+}
+
+bool IsValidExifPayload(const std::vector<uint8_t>& exif_payload) {
+  if (exif_payload.size() <= 6 ||
+      memcmp(exif_payload.data(), "Exif\0\0", 6) != 0) {
+    return false;
+  }
+  return IsValidExifTiff(exif_payload.data() + 6, exif_payload.size() - 6);
+}
+
 uint8_t ExifOrientation(const std::vector<uint8_t>& exif_payload) {
   if (exif_payload.size() < 6 + 8 || memcmp(exif_payload.data(), "Exif\0\0", 6) != 0)
     return 1;

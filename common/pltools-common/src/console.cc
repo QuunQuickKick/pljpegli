@@ -73,6 +73,13 @@ bool IsSimpleAppId(const std::wstring& id) {
 
 }  // namespace
 
+void ShowMessageBox(const std::wstring& title, const std::wstring& message,
+                    bool is_error) {
+  MessageBoxW(nullptr, message.c_str(), title.c_str(),
+              (is_error ? MB_ICONERROR : MB_ICONINFORMATION) | MB_OK |
+                  MB_SETFOREGROUND);
+}
+
 Output::~Output() { Close(); }
 
 void Output::Init(const std::wstring& app_id, bool want_log) {

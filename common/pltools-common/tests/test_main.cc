@@ -3,6 +3,7 @@
 #include <windows.h>
 
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -10,8 +11,10 @@
 #include "pl/atomic_write.h"
 #include "pl/exif.h"
 #include "pl/file_io.h"
+#include "pl/job.h"
 #include "pl/path.h"
 #include "pl/text.h"
+#include "pl/wic.h"
 
 namespace fs = std::filesystem;
 
@@ -254,10 +257,18 @@ void TestExifAndMetadata() {
       6, 0, 0, 0,                        // value 6
       0, 0, 0, 0};                       // next IFD = none
   CHECK(pl::ExifOrientation(exif) == 6);
+  CHECK(pl::IsValidExifPayload(exif));
   CHECK(pl::ExifOrientation(std::vector<uint8_t>{1, 2, 3}) == 1);
+  CHECK(!pl::IsValidExifPayload(std::vector<uint8_t>{1, 2, 3}));
   std::vector<uint8_t> bad = exif;
   bad[6] = 'X';
   CHECK(pl::ExifOrientation(bad) == 1);
+  CHECK(!pl::IsValidExifPayload(bad));
+  // A valid TIFF header with an IFD0 offset outside the payload is rejected.
+  std::vector<uint8_t> bad_ifd = exif;
+  bad_ifd[6 + 4] = 0xFF;
+  bad_ifd[6 + 5] = 0xFF;
+  CHECK(!pl::IsValidExifPayload(bad_ifd));
 
   auto app1 = [](const std::vector<uint8_t>& payload) {
     std::vector<uint8_t> out = {0xFF, 0xE1};
@@ -301,6 +312,95 @@ void TestExifAndMetadata() {
   CHECK(warnings.empty());
 }
 
+void TestBatchReservations() {
+  TempDir dir;
+  const std::wstring input = dir.file(L"input.tif");
+  const std::wstring output = dir.file(L"input_heic.heic");
+  const std::wstring alternate = dir.file(L"input_heic-1.heic");
+  CHECK(WriteBytes(input, {1, 2, 3}));
+
+  pl::OutputReservations reserved({input});
+  CHECK(reserved.Contains(input));
+  CHECK(reserved.Contains(dir.file(L"INPUT.TIF")));
+  CHECK(!reserved.Contains(output));
+
+  // A path reserved before it exists is still protected afterwards.
+  reserved.Add(alternate);
+  CHECK(reserved.Contains(alternate));
+  CHECK(!reserved.Contains(dir.file(L"other.heic")));
+
+  // Outputs produced earlier in the batch join the reserved set.
+  reserved.Add(output);
+  CHECK(WriteBytes(output, {4, 5}));
+  CHECK(reserved.Contains(output));
+  CHECK(reserved.Contains(dir.file(L"INPUT_HEIC.HEIC")));
+
+  // Hard links to a protected input are recognized by file identity.
+  const std::wstring link = dir.file(L"alias.tif");
+  if (CreateHardLinkW(link.c_str(), input.c_str(), nullptr)) {
+    CHECK(reserved.Contains(link));
+  }
+}
+
+void TestWicHelpers() {
+  CHECK(pl::IsWicGrayPixelFormat(GUID_WICPixelFormat8bppGray));
+  CHECK(pl::IsWicGrayPixelFormat(GUID_WICPixelFormat4bppGray));
+  CHECK(!pl::IsWicGrayPixelFormat(GUID_WICPixelFormat32bppBGRA));
+  CHECK(pl::IsWicDeepPixelFormat(GUID_WICPixelFormat64bppBGRA));
+  CHECK(pl::IsWicDeepPixelFormat(GUID_WICPixelFormat48bppBGR));
+  CHECK(pl::IsWicDeepPixelFormat(GUID_WICPixelFormat32bppR10G10B10A2));
+  CHECK(!pl::IsWicDeepPixelFormat(GUID_WICPixelFormat24bppRGB));
+  CHECK(!pl::IsWicDeepPixelFormat(GUID_WICPixelFormat8bppGray));
+
+  TempDir dir;
+  auto write_png = [&](const std::wstring& name, uint8_t color_type) {
+    std::vector<uint8_t> png(33, 0);
+    const uint8_t sig[8] = {137, 80, 78, 71, 13, 10, 26, 10};
+    std::memcpy(png.data(), sig, 8);
+    png[8] = 0;
+    png[9] = 0;
+    png[10] = 0;
+    png[11] = 13;
+    std::memcpy(png.data() + 12, "IHDR", 4);
+    png[24] = 16;
+    png[25] = color_type;
+    const std::wstring path = dir.file(name);
+    CHECK(WriteBytes(path, png));
+    return path;
+  };
+  CHECK(pl::ProbeWicGrayscaleHint(write_png(L"gray.png", 0)) ==
+        pl::WicGrayscaleHint::kGray);
+  CHECK(pl::ProbeWicGrayscaleHint(write_png(L"graya.png", 4)) ==
+        pl::WicGrayscaleHint::kGray);
+  CHECK(pl::ProbeWicGrayscaleHint(write_png(L"rgb.png", 2)) ==
+        pl::WicGrayscaleHint::kColor);
+
+  auto write_tiff = [&](const std::wstring& name, uint16_t photometric) {
+    std::vector<uint8_t> tiff(26, 0);
+    tiff[0] = 'I';
+    tiff[1] = 'I';
+    tiff[2] = 42;
+    tiff[3] = 0;
+    tiff[4] = 8;
+    tiff[8] = 1;  // one IFD0 entry
+    tiff[10] = 0x06;  // tag 262 = 0x0106, little endian
+    tiff[11] = 0x01;
+    tiff[12] = 3;  // SHORT
+    tiff[14] = 1;  // count = 1
+    tiff[18] = (uint8_t)(photometric & 0xFF);
+    tiff[19] = (uint8_t)(photometric >> 8);
+    const std::wstring path = dir.file(name);
+    CHECK(WriteBytes(path, tiff));
+    return path;
+  };
+  CHECK(pl::ProbeWicGrayscaleHint(write_tiff(L"gray.tif", 1)) ==
+        pl::WicGrayscaleHint::kGray);
+  CHECK(pl::ProbeWicGrayscaleHint(write_tiff(L"rgb.tif", 2)) ==
+        pl::WicGrayscaleHint::kColor);
+  CHECK(pl::ProbeWicGrayscaleHint(dir.file(L"missing.png")) ==
+        pl::WicGrayscaleHint::kUnknown);
+}
+
 }  // namespace
 
 int main() {
@@ -309,6 +409,8 @@ int main() {
   TestPath();
   TestAtomicWrite();
   TestExifAndMetadata();
+  TestBatchReservations();
+  TestWicHelpers();
   if (g_failures != 0) {
     std::fprintf(stderr, "%d check(s) failed\n", g_failures);
     return 1;
