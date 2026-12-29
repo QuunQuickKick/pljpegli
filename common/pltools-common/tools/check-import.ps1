@@ -53,18 +53,24 @@ if (-not ($pin.commit -match '^[0-9a-f]{40}([0-9a-f]{24})?$')) {
 if ($pin.version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$') {
   $errors.Add("invalid version '$($pin.version)'")
 }
+if ($null -ne $pin.repository -and ([string]$pin.repository) -ne '' -and
+    ([string]$pin.repository) -notmatch '^(https://|ssh://|git@)[^\s]+$') {
+  $errors.Add('repository must be empty or a public https/ssh/git URL')
+}
 
 $snapshotRoot = [System.IO.Path]::GetFullPath($SnapshotDir).TrimEnd('\', '/')
 $expected = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal)
 if ($null -ne $pin.files) {
   foreach ($entry in @($pin.files)) {
     $rel = [string]$entry.path
-    if ([string]::IsNullOrEmpty($rel) -or $rel.StartsWith('/') -or $rel.StartsWith('\') -or
-        $rel.Contains(':') -or $rel.Split(@('/', '\')) -contains '..') {
+    $relUnix = $rel.Replace('\', '/')
+    if ([string]::IsNullOrEmpty($rel) -or $rel.Contains('\') -or
+        $relUnix.StartsWith('/') -or $relUnix -match '^[A-Za-z]:' -or
+        $relUnix.Contains(':') -or $relUnix -match '(^|/)\.\.(/|$)' -or
+        $relUnix -match '(^|/)\.(/|$)') {
       $errors.Add("invalid file path in pin: '$rel'")
       continue
     }
-    $relUnix = $rel.Replace('\', '/')
     if (-not $expected.Add($relUnix)) {
       $errors.Add("duplicate file in pin: '$relUnix'")
       continue
@@ -85,6 +91,16 @@ if ($null -ne $pin.files) {
   }
 } else {
   $errors.Add('pin file has no files list')
+}
+
+foreach ($required in @('CMakeLists.txt', 'LICENSE', 'VERSION', 'CHANGELOG.md',
+                        'include/pl/text.h', 'src/text.cc')) {
+  if (-not $expected.Contains($required)) {
+    $errors.Add("required common core file is not pinned: '$required'")
+  }
+}
+if (-not ($expected | Where-Object { $_ -like 'include/pl/*.h' })) {
+  $errors.Add("pin file contains no public headers under include/pl")
 }
 
 foreach ($file in Get-ChildItem -LiteralPath $snapshotRoot -Recurse -File -Force) {

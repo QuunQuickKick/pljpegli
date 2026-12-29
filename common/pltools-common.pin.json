@@ -1,105 +1,121 @@
 {
     "schema":  1,
     "project":  "pltools-common",
-    "version":  "0.2.0",
-    "commit":  "5fbd8ac436617509512b3cd88a421d4555a59629",
+    "version":  "0.2.1",
+    "commit":  "b5feda3e54c61ed2ed32077c53102431cfda3fbe",
     "repository":  "",
     "files":  [
                   {
+                      "path":  ".gitattributes",
+                      "sha256":  "0232ad185d85bc8f457c67444510ea89f1d92b865ad51ae162761221dd87bd04"
+                  },
+                  {
                       "path":  ".gitignore",
-                      "sha256":  "5b3f0a9c55dbd4a15f33c29dc180812f49dfa3d468c58a426d3ccf74a887fe7b"
+                      "sha256":  "f19f4182bf9147f205c7eb9551a13176aaed57b5189d5e1112f2059b3dcf4db1"
                   },
                   {
                       "path":  "CHANGELOG.md",
-                      "sha256":  "9b1a31df0a8fbfd55d99589c2ae4337ac09f523ba239c669bb9e9061eab5b070"
+                      "sha256":  "66699cd7ae774e2d9e668b0f02a5c7388a8deac647babd2a7dfeee92b6bb81b0"
                   },
                   {
                       "path":  "CMakeLists.txt",
-                      "sha256":  "88549ab1a810f0dd3a87b15c9483b033ba0c9f2915628d19fbeb03c2eefc6038"
+                      "sha256":  "21039794ca4cdfd1abaa9f4f828c3a7155288474ab639059270a3fd5583de9c9"
+                  },
+                  {
+                      "path":  "CONTRIBUTING.md",
+                      "sha256":  "dc4afad6ae68f97c0f55818c57d8669aae8416997106131cc39fdd136499b686"
                   },
                   {
                       "path":  "docs/integration.md",
-                      "sha256":  "761df69eb7317cfefda1b57655fb55b987919feaad4d27863a97d33cb6499ea6"
+                      "sha256":  "56600d59042a1029f4c8e6f2b9d4ad2759b4a05c482d159598a4b718b62aa6cd"
                   },
                   {
                       "path":  "include/pl/atomic_write.h",
-                      "sha256":  "a512904515397ce685e7b66005f6c66eb0716caa4f4a7b30217937a369eaec3f"
+                      "sha256":  "24d1cababeb77e464929e5152fc96ade83e42996da2746e71eb1c40726881c13"
                   },
                   {
                       "path":  "include/pl/console.h",
-                      "sha256":  "7bdddad2a8c87455098388341729779183de935e8e1f77b88f0ac0f5200aef93"
+                      "sha256":  "2f75c58da603949384fbe50aa117813769cb34b4df500546f3315b06ea02b7a2"
                   },
                   {
                       "path":  "include/pl/exif.h",
-                      "sha256":  "abb487828bf3123e454dac649302035256b854eb654fcfd09568761e533909e7"
+                      "sha256":  "2a0109131a8626de6cea87f043bd15d0f272d47748943ff998eea69cd2ab72f9"
                   },
                   {
                       "path":  "include/pl/file_io.h",
-                      "sha256":  "d11e3f6349a607823b0d238478bc14647b8dcc184aab5902e3c480eb8f12f56d"
+                      "sha256":  "b72a08a07145a4bd1c52ea0f909e658fc42d86844d0608292e32ac03f86963e3"
                   },
                   {
                       "path":  "include/pl/path.h",
-                      "sha256":  "06508f84b66fa843d41a804e9b13fc9b969053f316276465584c4a973a76e2b4"
+                      "sha256":  "2b975dc5a4a4dd3a7ddf5b0cf72de30c0a1e2a3e03b389b00116878ab1f8f380"
                   },
                   {
                       "path":  "include/pl/progress_window.h",
-                      "sha256":  "069fc7015f6341f9ec014e525b8d6381d46a226f5f5839c323e48752b10bba0c"
+                      "sha256":  "667663e8971c74dd656e9361f7cd5026f944d6640591aca7ce7faaaaf2429b82"
                   },
                   {
                       "path":  "include/pl/text.h",
-                      "sha256":  "03654e61bce6956bbc56f9b01450b5a44f5ce2e51bd4699287c530e9beb8cace"
+                      "sha256":  "886fdccda5454f1eb83800ded3792deb45f1535c29b605a8aec14d67b3ce947d"
                   },
                   {
                       "path":  "LICENSE",
-                      "sha256":  "5c02afa414d425929416869766ad9e907c28f04115a4b53717b8ba8c62896365"
+                      "sha256":  "bcd09966afd9c8add1f07e236dd67b0337cc833335736eb17e20acc7dc10b046"
                   },
                   {
                       "path":  "README.md",
-                      "sha256":  "02ff1e150fb6c460c17c47723c37d439711d136afa6999c98c157af93074d7eb"
+                      "sha256":  "22e269fb7e0563f85b5832e32c9aa7a655b74e477a5ef1bf30df2e88622c6c3a"
+                  },
+                  {
+                      "path":  "SECURITY.md",
+                      "sha256":  "6fd861d5c75334f18e633441393f608ab9e9d64970c2310ff7d879c0089383de"
                   },
                   {
                       "path":  "src/atomic_write.cc",
-                      "sha256":  "efb92fb6dfbe193e60c2d40bb731c76ed5ac373bf188c2fb3719c7a4247a0fb3"
+                      "sha256":  "ad4b5c49f3f8d8f79dfbca3ff402be0adfc70e8f7cf20e12fdeb0a158ece0235"
                   },
                   {
                       "path":  "src/console.cc",
-                      "sha256":  "f90082b139f3ab9c041dcb25d4d67bdf887306925fb8c5fc1132627a5875e9d8"
+                      "sha256":  "c9902c0eee444cc7655523b2ab728d460bb03fa94aceca22deddd581b86f0e5b"
                   },
                   {
                       "path":  "src/exif.cc",
-                      "sha256":  "c85ff89a07fe56bca567191b9104642a2961cd71fd7f55d042d09ed7b829f797"
+                      "sha256":  "f92d52906923f27be57bfb1e74841d4fafc821db75f86d90c4620556bb8aa4f8"
                   },
                   {
                       "path":  "src/file_io.cc",
-                      "sha256":  "0a39af78a5a1cdb8c8b03af533ddc80df4535621bf55fec1d960029c5c5bab03"
+                      "sha256":  "91f71576ebdc70e6c62c83d1475eb127fdede9222e6860c58d380a1294c2707c"
                   },
                   {
                       "path":  "src/path.cc",
-                      "sha256":  "0c2761a5da95187f48ca5d0fa133f3eb461134ac9b2606625cb0da331181e458"
+                      "sha256":  "a9c441fa43e899ec349d6c71b27d3ad39d881109ba47cc30a0aa04cdcccd47a6"
                   },
                   {
                       "path":  "src/progress_window.cc",
-                      "sha256":  "86653b4662d1a931e18f908ac7e4bc1bedd0e95f0690c3774ed0f79a5a01d655"
+                      "sha256":  "f74b910e97415368f5322f7de2f7e4cd9cf78d335d462537868c3f6f4459c415"
                   },
                   {
                       "path":  "src/text.cc",
-                      "sha256":  "ff8bb8391c64323238fe03bba16370a4a035ec9ad320434727d981823e3f4192"
+                      "sha256":  "f264938a25dd448b4ed12cdbba35aee939a18e1c7a074a16e2558268fdeefa56"
                   },
                   {
                       "path":  "tests/test_main.cc",
-                      "sha256":  "fd025a2631337c5fe68c07c7e27b242bc77c7faf8c81296a6ea66bd6cf9f2fc2"
+                      "sha256":  "b1bf1f8c38cef6c01153916797a8591e183c39182d0c27040c3a9f18ee868455"
+                  },
+                  {
+                      "path":  "tests/test-import-scripts.ps1",
+                      "sha256":  "80ac5b14ee1ca5f5c8e68d36cb91a2810ed57022ee37e05f7063f09cf575e230"
                   },
                   {
                       "path":  "tools/check-import.ps1",
-                      "sha256":  "83df1267bb7bb1bf8a2a2f4e0ad0de667858c3aff42239a40d62abe2f11f99f8"
+                      "sha256":  "4ca1c55ce3a47d0c30b60292576a3687834b01ba6674508984e14e9bc6cd4733"
                   },
                   {
                       "path":  "tools/sync-consumer.ps1",
-                      "sha256":  "af56a57d200021c6cc7eb2f07354a211d0cd7b075e030076ff40aaefb0225051"
+                      "sha256":  "0014129650a15dcfe63d29ff9b01ee31397d3a2a02edd106917354fcc7c806c5"
                   },
                   {
                       "path":  "VERSION",
-                      "sha256":  "c58a749f70f5e1ba5394ebcdbfcfa02fa938c4a173d8e41e6c476a7c8b2acddd"
+                      "sha256":  "71015c979ccb0fc8a0be7ca0ae83046ab045cdc2c8faa09fb2f0f7e440f9b4a6"
                   }
               ]
 }

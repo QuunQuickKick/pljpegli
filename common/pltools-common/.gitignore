@@ -1,15 +1,40 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# Copyright (c) 2026 QQK
 # Build outputs
 /build/
 /out/
+/cmake-build-*/
+CMakeCache.txt
+CMakeFiles/
+Testing/
 *.obj
 *.pdb
 *.ilk
 *.exp
+*.lib
+*.exe
+
+# Archives and packages
+/dist/
+*.zip
+*.7z
+
+# Python / local environments (reserved for future optional test helpers)
+/.venv/
+__pycache__/
+*.pyc
+*.pyo
+
+# Logs and scratch data
+*.log
+/tests/data/
+/tests/work/
 
 # Editors / IDEs
 .vs/
 .vscode/
 .idea/
 *.user
+CMakeUserPresets.json
 Thumbs.db
 .DS_Store
