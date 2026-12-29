@@ -31,8 +31,11 @@
 
 #include "common.h"
 #include "encode.h"
-#include "progress_window.h"
 #include "win_decode.h"
+#include "pl/atomic_write.h"
+#include "pl/console.h"
+#include "pl/path.h"
+#include "pl/progress_window.h"
 
 // Declared here instead of including lib/jpegli/encode.h: jmorecfg.h defines
 // `boolean`, which clashes with rpcndr.h pulled in by <windows.h>.
@@ -54,7 +57,26 @@ namespace {
 
 const wchar_t* kToolName = L"pljpegli";
 const wchar_t* kVersionW = PL_WIDEN(PLJPEGLI_VERSION);
-constexpr size_t kMaxLogSize = 2 * 1024 * 1024;
+
+using pl::AddSuffixUnique;
+using pl::AnalyzeName;
+using pl::ExeDir;
+using pl::ExpandEnv;
+using pl::FileExists;
+using pl::HumanSize;
+using pl::InsertCounter;
+using pl::IsValidNameSuffix;
+using pl::NameInfo;
+using pl::NormalizeSuffixes;
+using pl::Output;
+using pl::ParseBool;
+using pl::ParseIntRange;
+using pl::PathsEquivalent;
+using pl::ReadTextFile;
+using pl::SplitSuffixList;
+using pl::WriteFileAtomic;
+using pl::WriteResult;
+using pl::ParseFloatRange;
 
 struct Config {
   pl::EncodeOptions enc;
@@ -73,327 +95,6 @@ struct Config {
   bool quiet = false;
   bool verbose = false;
 };
-
-// ---------------------------------------------------------------------------
-// Console / log output
-// ---------------------------------------------------------------------------
-
-bool IsUsableHandle(HANDLE h) {
-  return h != nullptr && h != INVALID_HANDLE_VALUE &&
-         GetFileType(h) != FILE_TYPE_UNKNOWN;
-}
-
-bool IsRedirectedHandle(HANDLE h) {
-  if (!h) return false;
-  const DWORD type = GetFileType(h);
-  return type == FILE_TYPE_PIPE || type == FILE_TYPE_DISK;
-}
-
-void WriteHandle(HANDLE h, const std::wstring& s) {
-  if (!h || s.empty()) return;
-  DWORD mode = 0;
-  if (GetConsoleMode(h, &mode)) {
-    size_t off = 0;
-    while (off < s.size()) {
-      DWORD chunk = (DWORD)std::min<size_t>(s.size() - off, 16384);
-      DWORD written = 0;
-      if (!WriteConsoleW(h, s.data() + off, chunk, &written, nullptr) ||
-          written == 0)
-        break;
-      off += written;
-    }
-  } else {
-    std::string u = pl::WideToUtf8(s);
-    size_t off = 0;
-    while (off < u.size()) {
-      DWORD chunk = (DWORD)std::min<size_t>(u.size() - off, 1u << 24);
-      DWORD written = 0;
-      if (!WriteFile(h, u.data() + off, chunk, &written, nullptr) ||
-          written == 0)
-        break;
-      off += written;
-    }
-  }
-}
-
-std::wstring Timestamp() {
-  SYSTEMTIME st;
-  GetLocalTime(&st);
-  wchar_t buf[32];
-  swprintf(buf, 32, L"%04u-%02u-%02u %02u:%02u:%02u", st.wYear, st.wMonth,
-           st.wDay, st.wHour, st.wMinute, st.wSecond);
-  return buf;
-}
-
-class Output {
- public:
-  ~Output() { Close(); }
-
-  void Init(bool want_log) {
-    h_out_ = GetStdHandle(STD_OUTPUT_HANDLE);
-    h_err_ = GetStdHandle(STD_ERROR_HANDLE);
-    if (!IsUsableHandle(h_out_)) h_out_ = nullptr;
-    if (!IsUsableHandle(h_err_)) h_err_ = nullptr;
-    // Attach to the parent console whenever possible (also when stdout is
-    // redirected) so we can tell a terminal launch from a GUI launch such as
-    // DxO PhotoLab. If no console exists, a progress window is used instead.
-    if (GetConsoleWindow() == nullptr) AttachConsole(ATTACH_PARENT_PROCESS);
-    if (!h_out_ && !h_err_ && GetConsoleWindow() != nullptr) {
-      h_out_ = CreateFileW(L"CONOUT$", GENERIC_WRITE,
-                           FILE_SHARE_WRITE | FILE_SHARE_READ, nullptr,
-                           OPEN_EXISTING, 0, nullptr);
-      if (h_out_ == INVALID_HANDLE_VALUE) h_out_ = nullptr;
-      h_err_ = h_out_;
-    }
-    has_console_ = (h_out_ != nullptr || h_err_ != nullptr);
-    has_redirected_stdio_ =
-        IsRedirectedHandle(h_out_) || IsRedirectedHandle(h_err_);
-    DWORD out_mode = 0;
-    DWORD err_mode = 0;
-    h_out_is_console_ =
-        h_out_ != nullptr && GetConsoleMode(h_out_, &out_mode) != 0;
-    const bool err_is_console =
-        h_err_ != nullptr && GetConsoleMode(h_err_, &err_mode) != 0;
-    is_console_attached_ = (GetConsoleWindow() != nullptr) ||
-                           h_out_is_console_ || err_is_console;
-    if (want_log) OpenLog();
-  }
-
-  bool has_console() const { return has_console_; }
-  bool is_console_attached() const { return is_console_attached_; }
-  bool has_redirected_stdio() const { return has_redirected_stdio_; }
-
-  // Simple file-level progress bar for 2 or more inputs on a real console.
-  // Nothing is written to the log file and nothing is shown when stdout is
-  // redirected or the process has no console (a progress window is used then).
-  void BeginProgress(int total) {
-    if (!h_out_is_console_ || total < 2) return;
-    progress_total_ = total;
-    DrawProgress(0);
-  }
-  void UpdateProgress(int done) {
-    if (!h_out_is_console_ || progress_total_ < 2) return;
-    DrawProgress(done);
-  }
-  void EndProgress() {
-    if (progress_total_ <= 0) return;
-    EraseProgress();
-    progress_total_ = 0;
-  }
-
-  void Info(const std::wstring& msg) {
-    EraseProgress();
-    if (h_out_) WriteHandle(h_out_, msg + L"\r\n");
-    WriteLog(L"INFO  " + msg);
-  }
-  void Error(const std::wstring& msg) {
-    EraseProgress();
-    if (h_err_) WriteHandle(h_err_, L"error: " + msg + L"\r\n");
-    WriteLog(L"ERROR " + msg);
-  }
-  void Raw(const std::wstring& msg) {
-    EraseProgress();
-    if (h_out_) WriteHandle(h_out_, msg);
-  }
-
-  void Close() {
-    EraseProgress();
-    if (log_) {
-      fclose(log_);
-      log_ = nullptr;
-    }
-  }
-
- private:
-  void EraseProgress() {
-    if (!progress_visible_ || !h_out_) return;
-    std::wstring blank(progress_last_len_, L' ');
-    WriteHandle(h_out_, L"\r" + blank + L"\r");
-    progress_visible_ = false;
-    progress_last_len_ = 0;
-  }
-
-  void DrawProgress(int done) {
-    if (!h_out_is_console_ || progress_total_ < 2) return;
-    if (done < 0) done = 0;
-    if (done > progress_total_) done = progress_total_;
-    int digits = 1;
-    for (int t = progress_total_; t >= 10; t /= 10) ++digits;
-    int width = 80;
-    CONSOLE_SCREEN_BUFFER_INFO csbi;
-    if (GetConsoleScreenBufferInfo(h_out_, &csbi)) {
-      int w = (int)(csbi.srWindow.Right - csbi.srWindow.Left) + 1;
-      if (w > 0) width = w;
-    }
-    // Fixed characters: brackets, spaces, percent, parentheses and slashes.
-    int bar = width - (11 + digits * 2);
-    if (bar > 20) bar = 20;
-    if (bar < 4) {
-      EraseProgress();
-      return;
-    }
-    int filled = (int)(((long long)done * bar) / progress_total_);
-    if (filled > bar) filled = bar;
-    int percent =
-        (int)(((long long)done * 100 + progress_total_ / 2) / progress_total_);
-    wchar_t tail[64];
-    swprintf(tail, 64, L" %3d%% (%*d/%d)", percent, digits, done, progress_total_);
-    std::wstring line;
-    line.reserve((size_t)bar + 40);
-    line += L'[';
-    line.append((size_t)filled, L'#');
-    line.append((size_t)(bar - filled), L'-');
-    line += L']';
-    line += tail;
-    std::wstring out = L"\r" + line;
-    if (progress_last_len_ > line.size()) {
-      out.append(progress_last_len_ - line.size(), L' ');
-    }
-    out += L'\r';
-    WriteHandle(h_out_, out);
-    progress_visible_ = true;
-    if (line.size() > progress_last_len_) progress_last_len_ = line.size();
-  }
-
-  void OpenLog() {
-    try {
-      wchar_t local[MAX_PATH];
-      DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", local, MAX_PATH);
-      std::error_code ec;
-      fs::path dir;
-      if (n > 0 && n < MAX_PATH) {
-        dir = fs::path(local) / L"pljpegli";
-      } else {
-        fs::path tmp = fs::temp_directory_path(ec);
-        if (ec || tmp.empty()) return;
-        dir = tmp / L"pljpegli";
-      }
-      fs::create_directories(dir, ec);
-      if (ec) return;
-      fs::path file = dir / L"pljpegli.log";
-      if (fs::exists(file, ec) && fs::file_size(file, ec) > kMaxLogSize) {
-        fs::path old = dir / L"pljpegli.log.old";
-        fs::remove(old, ec);
-        fs::rename(file, old, ec);
-      }
-      if (_wfopen_s(&log_, file.c_str(), L"ab") != 0) log_ = nullptr;
-    } catch (...) {
-      log_ = nullptr;
-    }
-  }
-
-  void WriteLog(const std::wstring& line) {
-    if (!log_) return;
-    std::string u = pl::WideToUtf8(Timestamp() + L" " + line + L"\r\n");
-    fwrite(u.data(), 1, u.size(), log_);
-    fflush(log_);
-  }
-
-  HANDLE h_out_ = nullptr;
-  HANDLE h_err_ = nullptr;
-  bool has_console_ = false;
-  bool is_console_attached_ = false;
-  bool has_redirected_stdio_ = false;
-  bool h_out_is_console_ = false;
-  int progress_total_ = 0;
-  bool progress_visible_ = false;
-  size_t progress_last_len_ = 0;
-  FILE* log_ = nullptr;
-};
-
-// ---------------------------------------------------------------------------
-// Path helpers
-// ---------------------------------------------------------------------------
-
-std::wstring ExeDir() {
-  wchar_t buf[32768];
-  DWORD n = GetModuleFileNameW(nullptr, buf, (DWORD)std::size(buf));
-  if (n == 0 || n >= std::size(buf)) return L".";
-  return fs::path(buf).parent_path().wstring();
-}
-
-std::wstring ExpandEnv(const std::wstring& s) {
-  DWORD n = ExpandEnvironmentStringsW(s.c_str(), nullptr, 0);
-  if (n == 0) return s;
-  std::wstring out(n, L'\0');
-  DWORD got = ExpandEnvironmentStringsW(s.c_str(), out.data(), n);
-  if (got == 0 || got > n) return s;
-  while (!out.empty() && out.back() == L'\0') out.pop_back();
-  return out;
-}
-
-bool SamePath(const std::wstring& a, const std::wstring& b) {
-  return _wcsicmp(a.c_str(), b.c_str()) == 0;
-}
-
-std::wstring FullPathOf(const std::wstring& p) {
-  DWORD n = GetFullPathNameW(p.c_str(), 0, nullptr, nullptr);
-  if (n == 0) return p;
-  std::wstring out(n, L'\0');
-  DWORD got = GetFullPathNameW(p.c_str(), n, out.data(), nullptr);
-  if (got == 0 || got >= n) return p;
-  out.resize(got);
-  return out;
-}
-
-// Robust "same file" test: compares normalized full paths and, when both
-// files exist, their volume serial number and file index (handles hard links,
-// symlinks and differently-spelled paths such as "photo.jpg" vs
-// "C:\dir\.\photo.jpg").
-bool PathsEquivalent(const std::wstring& a, const std::wstring& b) {
-  const std::wstring fa = FullPathOf(a);
-  const std::wstring fb = FullPathOf(b);
-  if (SamePath(fa, fb)) return true;
-  HANDLE ha = CreateFileW(a.c_str(), 0,
-                          FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                          nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS,
-                          nullptr);
-  if (ha == INVALID_HANDLE_VALUE) return false;
-  HANDLE hb = CreateFileW(b.c_str(), 0,
-                          FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                          nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS,
-                          nullptr);
-  if (hb == INVALID_HANDLE_VALUE) {
-    CloseHandle(ha);
-    return false;
-  }
-  BY_HANDLE_FILE_INFORMATION ia = {};
-  BY_HANDLE_FILE_INFORMATION ib = {};
-  bool same = false;
-  if (GetFileInformationByHandle(ha, &ia) &&
-      GetFileInformationByHandle(hb, &ib)) {
-    same = ia.dwVolumeSerialNumber == ib.dwVolumeSerialNumber &&
-           ia.nFileIndexHigh == ib.nFileIndexHigh &&
-           ia.nFileIndexLow == ib.nFileIndexLow;
-  }
-  CloseHandle(ha);
-  CloseHandle(hb);
-  return same;
-}
-
-// A suffix is appended to a file name stem, so it must not contain path
-// separators or characters that are invalid in Windows file names.
-bool IsValidNameSuffix(const std::wstring& s) {
-  if (s.size() > 64) return false;
-  for (wchar_t c : s) {
-    if (c < 0x20 || c == 0x7F || c == L'\\' || c == L'/' || c == L':' ||
-        c == L'*' || c == L'?' || c == L'"' || c == L'<' || c == L'>' ||
-        c == L'|')
-      return false;
-  }
-  return true;
-}
-
-std::wstring InsertCounter(const std::wstring& base, int n) {
-  // base ends with ".jpg"
-  if (base.size() <= 4) return base + L"-" + std::to_wstring(n);
-  return base.substr(0, base.size() - 4) + L"-" + std::to_wstring(n) + L".jpg";
-}
-
-bool FileExists(const std::wstring& p) {
-  DWORD attr = GetFileAttributesW(p.c_str());
-  return attr != INVALID_FILE_ATTRIBUTES && !(attr & FILE_ATTRIBUTE_DIRECTORY);
-}
 
 // ---------------------------------------------------------------------------
 // Help / version
@@ -457,95 +158,6 @@ void PrintVersion(Output* out) {
 // ---------------------------------------------------------------------------
 // Configuration
 // ---------------------------------------------------------------------------
-
-bool ParseIntRange(const std::wstring& s, int lo, int hi, int* out) {
-  wchar_t* end = nullptr;
-  long v = wcstol(s.c_str(), &end, 10);
-  if (end == s.c_str() || *end != 0 || v < lo || v > hi) return false;
-  *out = (int)v;
-  return true;
-}
-
-bool ParseFloatRange(const std::wstring& s, double lo, double hi, float* out) {
-  wchar_t* end = nullptr;
-  double v = wcstod(s.c_str(), &end);
-  if (end == s.c_str() || *end != 0 || !(v >= lo && v <= hi)) return false;
-  *out = (float)v;
-  return true;
-}
-
-// Splits "a, b; c" into {"a", "b", "c"} (comma, semicolon or whitespace).
-std::vector<std::wstring> SplitSuffixList(const std::wstring& value) {
-  std::vector<std::wstring> out;
-  std::wstring cur;
-  for (wchar_t c : value) {
-    if (c == L',' || c == L';' || iswspace(c)) {
-      if (!cur.empty()) {
-        out.push_back(cur);
-        cur.clear();
-      }
-    } else {
-      cur.push_back(c);
-    }
-  }
-  if (!cur.empty()) out.push_back(cur);
-  return out;
-}
-
-// Longest suffixes first so that nested/overlapping suffixes strip cleanly.
-void NormalizeSuffixes(std::vector<std::wstring>* list) {
-  std::stable_sort(list->begin(), list->end(),
-                   [](const std::wstring& a, const std::wstring& b) {
-                     return a.size() > b.size();
-                   });
-}
-
-void AddSuffixUnique(std::vector<std::wstring>* list, const std::wstring& s) {
-  std::wstring lower = pl::ToLower(s);
-  for (const auto& e : *list) {
-    if (pl::ToLower(e) == lower) return;
-  }
-  list->push_back(s);
-}
-
-std::wstring ReadTextFile(const std::wstring& path, bool* ok) {
-  *ok = false;
-  HANDLE h = CreateFileW(path.c_str(), GENERIC_READ,
-                         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                         nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-  if (h == INVALID_HANDLE_VALUE) return L"";
-  LARGE_INTEGER size;
-  if (!GetFileSizeEx(h, &size) || size.QuadPart < 0 || size.QuadPart > (8 << 20)) {
-    CloseHandle(h);
-    return L"";
-  }
-  std::string bytes((size_t)size.QuadPart, '\0');
-  size_t done = 0;
-  while (done < bytes.size()) {
-    DWORD chunk = (DWORD)std::min<size_t>(bytes.size() - done, 1u << 24);
-    DWORD read = 0;
-    if (!ReadFile(h, bytes.data() + done, chunk, &read, nullptr)) {
-      CloseHandle(h);
-      return L"";
-    }
-    done += read;
-    if (read == 0) break;
-  }
-  CloseHandle(h);
-  if (done != bytes.size()) return L"";
-  bytes.resize(done);
-  *ok = true;
-  if (bytes.size() >= 2 && (uint8_t)bytes[0] == 0xFF && (uint8_t)bytes[1] == 0xFE) {
-    std::wstring w((bytes.size() - 2) / 2, L'\0');
-    memcpy(w.data(), bytes.data() + 2, w.size() * 2);
-    return w;
-  }
-  if (bytes.size() >= 3 && (uint8_t)bytes[0] == 0xEF &&
-      (uint8_t)bytes[1] == 0xBB && (uint8_t)bytes[2] == 0xBF) {
-    bytes.erase(0, 3);
-  }
-  return pl::Utf8ToWide(bytes);
-}
 
 bool LoadIni(const std::wstring& path, Config* cfg,
              std::vector<std::wstring>* warnings) {
@@ -670,179 +282,9 @@ bool LoadIni(const std::wstring& path, Config* cfg,
 // Processing
 // ---------------------------------------------------------------------------
 
-struct NameInfo {
-  bool is_temp = false;
-  std::wstring base_stem;
-};
-
-NameInfo AnalyzeName(const std::wstring& stem,
-                     const std::vector<std::wstring>& temp_suffixes) {
-  NameInfo info;
-  std::wstring s = stem;
-  // Strip any configured intermediate suffix (PhotoLab 9 writes
-  // "<name>_DxO.tif"; some versions / flows use "<name>_openWith.tif"), even
-  // if nested, and a trailing original extension (e.g. "IMG_0001.ARW_DxO").
-  static const wchar_t* kExts[] = {
-      L".arw", L".cr2", L".cr3", L".nef", L".nrw", L".orf", L".rw2",
-      L".raf", L".pef", L".srw", L".dng", L".jpg", L".jpeg", L".tif",
-      L".tiff", L".png", L".heic", L".heif"};
-  bool changed = true;
-  while (changed) {
-    changed = false;
-    for (const auto& suf : temp_suffixes) {
-      size_t sl = suf.size();
-      if (sl > 0 && s.size() > sl && pl::EndsWithNoCase(s, suf)) {
-        info.is_temp = true;
-        s.resize(s.size() - sl);
-        changed = true;
-        for (const wchar_t* ext : kExts) {
-          size_t el = wcslen(ext);
-          if (s.size() > el && pl::EndsWithNoCase(s, ext)) {
-            s.resize(s.size() - el);
-            break;
-          }
-        }
-        break;
-      }
-    }
-  }
-  info.base_stem = s;
-  return info;
-}
-
 std::wstring ChooseOutputPath(const std::wstring& input, const Config& cfg) {
-  fs::path in(input);
-  fs::path dir = cfg.outdir.empty() ? in.parent_path() : fs::path(cfg.outdir);
-  NameInfo ni = AnalyzeName(in.stem().wstring(), cfg.temp_suffixes);
-  std::wstring stem = ni.base_stem + cfg.suffix;
-  if (stem.empty()) stem = in.stem().wstring() + L"_jpegli";
-  std::wstring candidate = (dir / (stem + L".jpg")).wstring();
-  // Never pick the input file itself (covers relative paths, "."/".." and
-  // symlinks/hard links pointing at the input).
-  if (PathsEquivalent(candidate, input)) {
-    candidate = (dir / (stem + L"_jpegli.jpg")).wstring();
-  }
-  return candidate;
-}
-
-enum class WriteResult { kOk, kExists, kBusy, kError };
-
-std::wstring RandomToken() {
-  GUID g = {};
-  if (SUCCEEDED(CoCreateGuid(&g))) {
-    wchar_t buf[64];
-    swprintf(buf, 64,
-             L"%08lX%04X%04X%02X%02X%02X%02X%02X%02X%02X%02X",
-             (unsigned long)g.Data1, (unsigned)g.Data2, (unsigned)g.Data3,
-             g.Data4[0], g.Data4[1], g.Data4[2], g.Data4[3], g.Data4[4],
-             g.Data4[5], g.Data4[6], g.Data4[7]);
-    return buf;
-  }
-  return std::to_wstring(GetCurrentProcessId()) + L"-" +
-         std::to_wstring(GetTickCount64());
-}
-
-WriteResult WriteFileAtomic(const std::wstring& path,
-                            const std::vector<uint8_t>& data, bool overwrite,
-                            std::wstring* err) {
-  std::error_code ec;
-  fs::path parent = fs::path(path).parent_path();
-  if (!parent.empty() && !fs::exists(parent, ec)) {
-    fs::create_directories(parent, ec);
-    if (ec) {
-      *err = L"cannot create output directory " + parent.wstring();
-      return WriteResult::kError;
-    }
-  }
-
-  // Unpredictable temporary name created with CREATE_NEW (never follows or
-  // truncates a pre-existing file/symlink at the temporary path).
-  std::wstring tmp;
-  HANDLE h = INVALID_HANDLE_VALUE;
-  for (int attempt = 0; attempt < 8; ++attempt) {
-    tmp = path + L".tmp-" + RandomToken();
-    h = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
-                    FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (h != INVALID_HANDLE_VALUE) break;
-    DWORD e = GetLastError();
-    if (e != ERROR_FILE_EXISTS && e != ERROR_ALREADY_EXISTS) {
-      *err = L"cannot create temporary output file (error " +
-             std::to_wstring(e) + L")";
-      return WriteResult::kError;
-    }
-  }
-  if (h == INVALID_HANDLE_VALUE) {
-    *err = L"cannot create temporary output file";
-    return WriteResult::kError;
-  }
-
-  size_t done = 0;
-  bool ok = true;
-  while (done < data.size()) {
-    DWORD chunk = (DWORD)std::min<size_t>(data.size() - done, 1u << 24);
-    DWORD written = 0;
-    if (!WriteFile(h, data.data() + done, chunk, &written, nullptr) ||
-        written == 0) {
-      ok = false;
-      break;
-    }
-    done += written;
-  }
-  if (ok) FlushFileBuffers(h);  // best effort durability before the rename
-  CloseHandle(h);
-  if (!ok) {
-    DeleteFileW(tmp.c_str());
-    *err = L"failed while writing the output file";
-    return WriteResult::kError;
-  }
-  DWORD flags = MOVEFILE_WRITE_THROUGH;
-  if (overwrite) flags |= MOVEFILE_REPLACE_EXISTING;
-  DWORD e = 0;
-  bool moved = false;
-  // Retry briefly for transient locks (antivirus, indexer, sync client).
-  for (int attempt = 0; attempt < 4; ++attempt) {
-    if (MoveFileExW(tmp.c_str(), path.c_str(), flags)) {
-      moved = true;
-      break;
-    }
-    e = GetLastError();
-    const bool transient = (e == ERROR_ACCESS_DENIED ||
-                            e == ERROR_SHARING_VIOLATION ||
-                            e == ERROR_LOCK_VIOLATION);
-    if (!transient || attempt == 3) break;
-    Sleep(60);
-  }
-  if (!moved) {
-    DeleteFileW(tmp.c_str());
-    if (!overwrite && (e == ERROR_ALREADY_EXISTS || e == ERROR_FILE_EXISTS))
-      return WriteResult::kExists;
-    const bool busy_error = (e == ERROR_ACCESS_DENIED ||
-                             e == ERROR_SHARING_VIOLATION ||
-                             e == ERROR_LOCK_VIOLATION);
-    const bool dest_exists =
-        GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
-    if (busy_error && dest_exists) {
-      // Another process may hold the existing output open without delete
-      // sharing (or it is read-only). Caller can fall back to a unique name.
-      return overwrite ? WriteResult::kBusy : WriteResult::kExists;
-    }
-    *err = L"cannot move output file into place (error " +
-           std::to_wstring(e) + L")";
-    return WriteResult::kError;
-  }
-  return WriteResult::kOk;
-}
-
-std::wstring HumanSize(uint64_t bytes) {
-  wchar_t buf[64];
-  if (bytes >= (1024ull * 1024)) {
-    swprintf(buf, 64, L"%.2f MB", (double)bytes / (1024.0 * 1024.0));
-  } else if (bytes >= 1024) {
-    swprintf(buf, 64, L"%.1f KB", (double)bytes / 1024.0);
-  } else {
-    swprintf(buf, 64, L"%llu B", (unsigned long long)bytes);
-  }
-  return buf;
+  return pl::ChooseOutputPath(input, cfg.outdir, cfg.suffix, L".jpg",
+                              L"_jpegli", cfg.temp_suffixes);
 }
 
 std::wstring DescribeQuality(const Config& cfg) {
@@ -1190,7 +632,7 @@ int Run(int argc, wchar_t** argv) {
   if (ov.no_progress) cfg.progress = false;
 
   Output out;
-  out.Init(cfg.log);
+  out.Init(kToolName, cfg.log);
 
   if (help) {
     PrintHelp(&out);

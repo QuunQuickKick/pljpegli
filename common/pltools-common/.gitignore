@@ -1,0 +1,15 @@
+# Build outputs
+/build/
+/out/
+*.obj
+*.pdb
+*.ilk
+*.exp
+
+# Editors / IDEs
+.vs/
+.vscode/
+.idea/
+*.user
+Thumbs.db
+.DS_Store

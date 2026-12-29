@@ -84,7 +84,11 @@ Both zips also include `LICENSE` and this `THIRD_PARTY_NOTICES.md`.
 - The jpegli source tree is used unmodified as a git submodule pinned to the
   revision above. Its `LICENSE` and `PATENTS` files are kept in the submodule.
 - The pljpegli-specific code in this repository is licensed under the
-  BSD-3-Clause license, Copyright (c) 2026 QQK; see `LICENSE`.
+  BSD-3-Clause license, Copyright (c) 2026 QQK; see `LICENSE`. Generic helpers
+  come from the separate **pltools common core** project, also BSD-3-Clause,
+  Copyright (c) 2026 QQK, vendored at a fixed commit under
+  `common/pltools-common/` (see `common/pltools-common.pin.json`). Its license
+  text is bundled as `licenses/LICENSE.pltools-common`.
 - XMP metadata is copied as raw bytes by this project's own code; no
   third-party XMP toolkit or SDK is used.
 - This software is based in part on the work of the Independent JPEG Group.

@@ -68,6 +68,12 @@ if (-not (Test-Path -LiteralPath $checkVersionScript)) { Fail 'tools\check-versi
 & $checkVersionScript
 if ($LASTEXITCODE -ne 0) { Fail 'version consistency check failed.' }
 
+# Verify that the vendored common core matches its fixed-commit pin file.
+$checkCommonScript = Join-Path $root 'common\pltools-common\tools\check-import.ps1'
+if (-not (Test-Path -LiteralPath $checkCommonScript)) { Fail 'common core check-import.ps1 not found.' }
+& $checkCommonScript
+if ($LASTEXITCODE -ne 0) { Fail 'common core snapshot check failed.' }
+
 # --- Locate Visual Studio Build Tools --------------------------------------
 $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
 if (-not (Test-Path $vswhere)) { Fail 'vswhere.exe not found. Install Visual Studio 2022 Build Tools.' }
@@ -248,6 +254,7 @@ Copy-RequiredFile (Join-Path $buildDir 'pljpegli\pljpegli.exe') $distDir 'pljpeg
 Copy-RequiredFile (Join-Path $root 'pljpegli\pljpegli.ini') $distDir 'pljpegli.ini'
 Copy-RequiredFile (Join-Path $root 'README.md') $distDir 'README.md'
 Copy-RequiredFile (Join-Path $root 'LICENSE') $distDir 'LICENSE'
+Copy-RequiredFile (Join-Path $root 'common\pltools-common\LICENSE') (Join-Path $distDir 'licenses') 'LICENSE.pltools-common'
 Copy-RequiredFile (Join-Path $root 'THIRD_PARTY_NOTICES.md') $distDir 'THIRD_PARTY_NOTICES.md'
 Copy-Item $docsSrc (Join-Path $distDir 'docs') -Recurse -Force
 

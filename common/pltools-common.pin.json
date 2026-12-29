@@ -1,0 +1,93 @@
+{
+    "schema":  1,
+    "project":  "pltools-common",
+    "version":  "0.1.0",
+    "commit":  "ec260774fd36532389ea12e953bdab00fbeabeb7",
+    "repository":  "",
+    "files":  [
+                  {
+                      "path":  ".gitignore",
+                      "sha256":  "5b3f0a9c55dbd4a15f33c29dc180812f49dfa3d468c58a426d3ccf74a887fe7b"
+                  },
+                  {
+                      "path":  "CMakeLists.txt",
+                      "sha256":  "031b65d029fb4b441094b0d50a7585c86cab56445796fdc2afcf9909c15a4869"
+                  },
+                  {
+                      "path":  "docs/integration.md",
+                      "sha256":  "761df69eb7317cfefda1b57655fb55b987919feaad4d27863a97d33cb6499ea6"
+                  },
+                  {
+                      "path":  "include/pl/atomic_write.h",
+                      "sha256":  "a512904515397ce685e7b66005f6c66eb0716caa4f4a7b30217937a369eaec3f"
+                  },
+                  {
+                      "path":  "include/pl/console.h",
+                      "sha256":  "7bdddad2a8c87455098388341729779183de935e8e1f77b88f0ac0f5200aef93"
+                  },
+                  {
+                      "path":  "include/pl/file_io.h",
+                      "sha256":  "d11e3f6349a607823b0d238478bc14647b8dcc184aab5902e3c480eb8f12f56d"
+                  },
+                  {
+                      "path":  "include/pl/path.h",
+                      "sha256":  "06508f84b66fa843d41a804e9b13fc9b969053f316276465584c4a973a76e2b4"
+                  },
+                  {
+                      "path":  "include/pl/progress_window.h",
+                      "sha256":  "069fc7015f6341f9ec014e525b8d6381d46a226f5f5839c323e48752b10bba0c"
+                  },
+                  {
+                      "path":  "include/pl/text.h",
+                      "sha256":  "03654e61bce6956bbc56f9b01450b5a44f5ce2e51bd4699287c530e9beb8cace"
+                  },
+                  {
+                      "path":  "LICENSE",
+                      "sha256":  "5c02afa414d425929416869766ad9e907c28f04115a4b53717b8ba8c62896365"
+                  },
+                  {
+                      "path":  "README.md",
+                      "sha256":  "02ff1e150fb6c460c17c47723c37d439711d136afa6999c98c157af93074d7eb"
+                  },
+                  {
+                      "path":  "src/atomic_write.cc",
+                      "sha256":  "efb92fb6dfbe193e60c2d40bb731c76ed5ac373bf188c2fb3719c7a4247a0fb3"
+                  },
+                  {
+                      "path":  "src/console.cc",
+                      "sha256":  "f90082b139f3ab9c041dcb25d4d67bdf887306925fb8c5fc1132627a5875e9d8"
+                  },
+                  {
+                      "path":  "src/file_io.cc",
+                      "sha256":  "0a39af78a5a1cdb8c8b03af533ddc80df4535621bf55fec1d960029c5c5bab03"
+                  },
+                  {
+                      "path":  "src/path.cc",
+                      "sha256":  "0c2761a5da95187f48ca5d0fa133f3eb461134ac9b2606625cb0da331181e458"
+                  },
+                  {
+                      "path":  "src/progress_window.cc",
+                      "sha256":  "86653b4662d1a931e18f908ac7e4bc1bedd0e95f0690c3774ed0f79a5a01d655"
+                  },
+                  {
+                      "path":  "src/text.cc",
+                      "sha256":  "ff8bb8391c64323238fe03bba16370a4a035ec9ad320434727d981823e3f4192"
+                  },
+                  {
+                      "path":  "tests/test_main.cc",
+                      "sha256":  "438e49b9b7ae5d3114cfef8f37bf2280849a5ef2caa39f33110ec4963d858a94"
+                  },
+                  {
+                      "path":  "tools/check-import.ps1",
+                      "sha256":  "83df1267bb7bb1bf8a2a2f4e0ad0de667858c3aff42239a40d62abe2f11f99f8"
+                  },
+                  {
+                      "path":  "tools/sync-consumer.ps1",
+                      "sha256":  "af56a57d200021c6cc7eb2f07354a211d0cd7b075e030076ff40aaefb0225051"
+                  },
+                  {
+                      "path":  "VERSION",
+                      "sha256":  "3d097c315a1c543040f548da4c7051265e94c77211a2411ced1d4621344270de"
+                  }
+              ]
+}

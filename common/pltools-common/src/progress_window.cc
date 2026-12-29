@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Copyright (c) 2026 QQK
-#include "progress_window.h"
+#include "pl/progress_window.h"
 
 #include <windows.h>
 
@@ -13,7 +13,7 @@
 namespace pl {
 namespace {
 
-constexpr wchar_t kWindowClass[] = L"PljpegliProgressWindow";
+constexpr wchar_t kWindowClass[] = L"PltCommonProgressWindow";
 constexpr UINT kMsgUpdate = WM_APP + 1;
 constexpr UINT_PTR kTimerId = 1;
 constexpr UINT kTimerMs = 80;

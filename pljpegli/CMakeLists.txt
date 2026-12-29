@@ -41,13 +41,15 @@ if(NOT PLJPEGLI_VERSION MATCHES [=[^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[
   message(FATAL_ERROR "Invalid or missing VERSION file: '${PLJPEGLI_VERSION}'")
 endif()
 
+# Canonical BSD-3-Clause common core vendored at a fixed commit. The snapshot
+# and pin file are verified by build.ps1 before configuring.
+add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../common/pltools-common" "${CMAKE_CURRENT_BINARY_DIR}/pltools-common")
+
 add_executable(pljpegli WIN32
   src/main.cc
-  src/common.cc
   src/exif.cc
   src/win_decode.cc
   src/encode.cc
-  src/progress_window.cc
 )
 
 target_compile_definitions(pljpegli PRIVATE
@@ -65,14 +67,9 @@ target_include_directories(pljpegli PRIVATE
 )
 
 target_link_libraries(pljpegli PRIVATE
+  plcommon
   "${JPEGLI_BUILD}/lib/jpegli-static.lib"
   "${JPEGLI_BUILD}/third_party/highway/hwy.lib"
-  windowscodecs
-  ole32
-  propsys
-  shell32
-  user32
-  gdi32
 )
 
 # Also copy the exe next to the build output for convenience.
