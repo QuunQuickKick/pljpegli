@@ -764,7 +764,7 @@ def main():
     p_bad = os.path.join(xmpdir, "xmp_compressed_bad_compbad.jpg")
     check(rc == 0 and os.path.exists(p_bad),
           f"corrupted compressed PNG XMP: rc={rc} {err}")
-    check("compressed PNG iTXt XMP is corrupted; XMP was skipped" in out,
+    check("compressed PNG text XMP is corrupted; XMP was skipped" in out,
           f"corrupted compressed XMP warning missing: {out!r}")
     if os.path.exists(p_bad):
         check(jpeg_xmp(p_bad) == b"", "corrupted compressed XMP should be skipped")

@@ -4,6 +4,20 @@
 共通コアの公開ヘッダーと振る舞いの変更は SemVer に従います。ツールは固定コミットを
 明示的に更新します。
 
+## 0.10.0 - 2026-12-30
+
+### 追加
+
+- PNG の XMP 抽出を `iTXt` に加えて `tEXt` と `zTXt`（zlib 圧縮）の
+  `XML:com.adobe.xmp` にも対応させた。
+- PNG の IPTC raw profile 抽出を `tEXt` と `zTXt` の `Raw profile type iptc` にも対応させた。
+- 上記の単体テストを追加。
+
+### 変更
+
+- 圧縮 PNG テキスト XMP の破損警告を
+  `compressed PNG text XMP is corrupted; XMP was skipped` に統一した。
+
 ## 0.9.0 - 2026-12-30
 
 ### 変更

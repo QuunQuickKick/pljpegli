@@ -75,7 +75,7 @@ void ExtractMetadataFromJpegFile(
     std::vector<uint8_t>* xmp, std::vector<std::string>* warnings,
     std::vector<std::vector<uint8_t>>* extended_xmp = nullptr);
 
-// Single-pass extraction of EXIF (eXIf chunk) and XMP (uncompressed iTXt
+// Single-pass extraction of EXIF (eXIf chunk) and XMP (iTXt, tEXt or zTXt
 // chunk with keyword "XML:com.adobe.xmp") from a PNG file. `exif` receives an
 // APP1 payload ("Exif\0\0" + TIFF). zlib-compressed XMP is inflated; corrupt
 // or oversized XMP is skipped and reported through `warnings`.

@@ -29,8 +29,8 @@ bool ExtractIptcFromTiffFile(const std::wstring& path,
                              std::vector<uint8_t>* iptc,
                              std::vector<std::string>* warnings = nullptr);
 
-// Extracts IPTC from a PNG iTXt "Raw profile type iptc" chunk (uncompressed or
-// zlib-compressed hex profile as written by ImageMagick).
+// Extracts IPTC from a PNG iTXt, tEXt or zTXt "Raw profile type iptc" chunk
+// (uncompressed or zlib-compressed hex profile as written by ImageMagick).
 bool ExtractIptcFromPngFile(const std::wstring& path,
                             std::vector<uint8_t>* iptc,
                             std::vector<std::string>* warnings = nullptr);

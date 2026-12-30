@@ -668,6 +668,62 @@ void ParsePngItxtXmp(const uint8_t* data, size_t len, std::vector<uint8_t>* xmp,
   if (xmp->empty()) xmp->assign(data + idx, data + idx + text_len);
 }
 
+bool MatchPngTextKeyword(const uint8_t* data, size_t len, const char* keyword,
+                         size_t keyword_len, size_t* value_pos) {
+  if (len < keyword_len + 1) return false;
+  const uint8_t* nul = (const uint8_t*)memchr(data, 0, len);
+  if (!nul) return false;
+  const size_t kw_len = (size_t)(nul - data);
+  if (kw_len != keyword_len || memcmp(data, keyword, keyword_len) != 0)
+    return false;
+  *value_pos = kw_len + 1;
+  return true;
+}
+
+void ParsePngTextXmp(const uint8_t* data, size_t len,
+                     std::vector<uint8_t>* xmp, bool* too_large) {
+  static const char kKeyword[] = "XML:com.adobe.xmp";
+  constexpr size_t kKeywordLen = sizeof(kKeyword) - 1;
+  size_t idx = 0;
+  if (!MatchPngTextKeyword(data, len, kKeyword, kKeywordLen, &idx)) return;
+  const size_t text_len = len - idx;
+  if (text_len == 0) return;
+  if (text_len > kMaxXmpBytes) {
+    *too_large = true;
+    return;
+  }
+  if (xmp->empty()) xmp->assign(data + idx, data + len);
+}
+
+void ParsePngZtxtXmp(const uint8_t* data, size_t len,
+                     std::vector<uint8_t>* xmp, bool* compressed_invalid,
+                     bool* too_large) {
+  static const char kKeyword[] = "XML:com.adobe.xmp";
+  constexpr size_t kKeywordLen = sizeof(kKeyword) - 1;
+  size_t idx = 0;
+  if (!MatchPngTextKeyword(data, len, kKeyword, kKeywordLen, &idx)) return;
+  if (idx >= len) return;
+  const uint8_t method = data[idx++];
+  if (method != 0) {
+    *compressed_invalid = true;
+    return;
+  }
+  const size_t text_len = len - idx;
+  if (text_len == 0) return;
+  std::vector<uint8_t> inflated;
+  const internal::ZlibStatus st =
+      internal::InflateZlib(data + idx, text_len, kMaxXmpBytes, &inflated);
+  if (st == internal::ZlibStatus::kTooLarge) {
+    *too_large = true;
+    return;
+  }
+  if (st != internal::ZlibStatus::kOk) {
+    *compressed_invalid = true;
+    return;
+  }
+  if (!inflated.empty() && xmp->empty()) *xmp = std::move(inflated);
+}
+
 constexpr size_t kExtXmpHeaderBytes = kJpegExtXmpPrefixBytes + 32 + 4 + 4;
 
 struct ExtendedXmpSegment {
@@ -964,6 +1020,12 @@ void ExtractMetadataFromPngFile(const std::wstring& path,
       if (xmp->empty()) {
         ParsePngItxtXmp(data, len, xmp, &compressed_invalid, &xmp_too_large);
       }
+    } else if (memcmp(type, "tEXt", 4) == 0) {
+      if (xmp->empty()) ParsePngTextXmp(data, len, xmp, &xmp_too_large);
+    } else if (memcmp(type, "zTXt", 4) == 0) {
+      if (xmp->empty()) {
+        ParsePngZtxtXmp(data, len, xmp, &compressed_invalid, &xmp_too_large);
+      }
     } else if (memcmp(type, "IEND", 4) == 0) {
       break;
     }
@@ -974,7 +1036,7 @@ void ExtractMetadataFromPngFile(const std::wstring& path,
       warnings->push_back("XMP data is too large; XMP was skipped");
     } else if (compressed_invalid) {
       warnings->push_back(
-          "compressed PNG iTXt XMP is corrupted; XMP was skipped");
+          "compressed PNG text XMP is corrupted; XMP was skipped");
     }
   }
 }

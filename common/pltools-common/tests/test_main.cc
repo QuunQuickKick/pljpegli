@@ -877,7 +877,7 @@ void TestPngCompressedXmp() {
   CHECK(xmp.empty());
   CHECK(warnings.size() == 1);
   if (!warnings.empty()) {
-    CHECK(warnings[0].find("compressed PNG iTXt XMP is corrupted") !=
+    CHECK(warnings[0].find("compressed PNG text XMP is corrupted") !=
           std::string::npos);
   }
 
@@ -894,6 +894,42 @@ void TestPngCompressedXmp() {
   ExtractMetadataFromPngFile(p4, &exif, &xmp, &warnings);
   CHECK(xmp.empty());
   CHECK(!warnings.empty());
+
+  // tEXt and zTXt variants of XML:com.adobe.xmp.
+  const std::string xmp_kw = "XML:com.adobe.xmp";
+  auto make_text_png = [&](const char type[4], const std::vector<uint8_t>& body) {
+    std::vector<uint8_t> payload(xmp_kw.begin(), xmp_kw.end());
+    payload.push_back(0);
+    payload.insert(payload.end(), body.begin(), body.end());
+    std::vector<uint8_t> p = {137, 80, 78, 71, 13, 10, 26, 10};
+    const std::vector<uint8_t> ihdr(13, 0);
+    auto h = chunk("IHDR", ihdr);
+    auto t = chunk(type, payload);
+    auto e = chunk("IEND", {});
+    p.insert(p.end(), h.begin(), h.end());
+    p.insert(p.end(), t.begin(), t.end());
+    p.insert(p.end(), e.begin(), e.end());
+    return p;
+  };
+  const std::vector<uint8_t> plain_xmp(expect_fixed.begin(),
+                                       expect_fixed.end());
+  const std::wstring p5 = dir.file(L"text_xmp.png");
+  CHECK(WriteBytes(p5, make_text_png("tEXt", plain_xmp)));
+  xmp.clear();
+  warnings.clear();
+  ExtractMetadataFromPngFile(p5, &exif, &xmp, &warnings);
+  CHECK(std::string(xmp.begin(), xmp.end()) == expect_fixed);
+  CHECK(warnings.empty());
+
+  std::vector<uint8_t> ztxt_body = {0};  // compression method 0 (zlib)
+  ztxt_body.insert(ztxt_body.end(), fixed.begin(), fixed.end());
+  const std::wstring p6 = dir.file(L"ztxt_xmp.png");
+  CHECK(WriteBytes(p6, make_text_png("zTXt", ztxt_body)));
+  xmp.clear();
+  warnings.clear();
+  ExtractMetadataFromPngFile(p6, &exif, &xmp, &warnings);
+  CHECK(std::string(xmp.begin(), xmp.end()) == expect_fixed);
+  CHECK(warnings.empty());
 }
 
 void TestTiffExifExtraction() {
@@ -1220,6 +1256,40 @@ void TestIptcHelpers() {
   out.clear();
   warnings.clear();
   CHECK(ExtractIptcFromPngFile(p_png_z, &out, &warnings));
+  CHECK(out == png_iptc);
+  CHECK(warnings.empty());
+
+  auto make_png_text = [&](const char type[4], const std::vector<uint8_t>& body) {
+    std::vector<uint8_t> payload;
+    const std::string kw = "Raw profile type iptc";
+    payload.insert(payload.end(), kw.begin(), kw.end());
+    payload.push_back(0);
+    payload.insert(payload.end(), body.begin(), body.end());
+    std::vector<uint8_t> p = {137, 80, 78, 71, 13, 10, 26, 10};
+    const std::vector<uint8_t> ihdr(13, 0);
+    auto h = png_chunk("IHDR", ihdr);
+    auto t = png_chunk(type, payload);
+    auto e = png_chunk("IEND", {});
+    p.insert(p.end(), h.begin(), h.end());
+    p.insert(p.end(), t.begin(), t.end());
+    p.insert(p.end(), e.begin(), e.end());
+    return p;
+  };
+  const std::wstring p_png_text = dir.file(L"iptc_text.png");
+  CHECK(WriteBytes(p_png_text, make_png_text("tEXt", profile_bytes)));
+  out.clear();
+  warnings.clear();
+  CHECK(ExtractIptcFromPngFile(p_png_text, &out, &warnings));
+  CHECK(out == png_iptc);
+  CHECK(warnings.empty());
+
+  std::vector<uint8_t> ztxt_iptc = {0};  // compression method 0 (zlib)
+  ztxt_iptc.insert(ztxt_iptc.end(), profile_zlib.begin(), profile_zlib.end());
+  const std::wstring p_png_ztxt = dir.file(L"iptc_ztxt.png");
+  CHECK(WriteBytes(p_png_ztxt, make_png_text("zTXt", ztxt_iptc)));
+  out.clear();
+  warnings.clear();
+  CHECK(ExtractIptcFromPngFile(p_png_ztxt, &out, &warnings));
   CHECK(out == png_iptc);
   CHECK(warnings.empty());
 

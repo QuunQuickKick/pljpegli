@@ -367,58 +367,95 @@ bool ExtractIptcFromPngFile(const std::wstring& path,
     const uint8_t* type = bytes.data() + pos + 4;
     if (len > bytes.size() - pos - 12) break;
     const uint8_t* data = bytes.data() + pos + 8;
-    if (std::memcmp(type, "iTXt", 4) == 0 && len >= kKeywordLen + 1 &&
+    const bool is_itxt = std::memcmp(type, "iTXt", 4) == 0;
+    const bool is_text = std::memcmp(type, "tEXt", 4) == 0;
+    const bool is_ztxt = std::memcmp(type, "zTXt", 4) == 0;
+    if ((is_itxt || is_text || is_ztxt) && len >= kKeywordLen + 1 &&
         std::memcmp(data, kKeyword, kKeywordLen) == 0 &&
         data[kKeywordLen] == 0) {
-      size_t idx = kKeywordLen + 1;
-      if (idx + 2 <= len) {
-        const uint8_t cflag = data[idx];
-        const uint8_t cmethod = data[idx + 1];
-        idx += 2;
-        const uint8_t* nul =
-            (const uint8_t*)std::memchr(data + idx, 0, len - idx);
-        if (nul) {
-          idx = (size_t)(nul - data) + 1;
-          nul = (const uint8_t*)std::memchr(data + idx, 0, len - idx);
+      std::vector<uint8_t> text;
+      bool too_large = false;
+      bool corrupt = false;
+      if (is_itxt) {
+        size_t idx = kKeywordLen + 1;
+        if (idx + 2 <= len) {
+          const uint8_t cflag = data[idx];
+          const uint8_t cmethod = data[idx + 1];
+          idx += 2;
+          const uint8_t* nul =
+              (const uint8_t*)std::memchr(data + idx, 0, len - idx);
           if (nul) {
             idx = (size_t)(nul - data) + 1;
-            const size_t text_len = len - idx;
-            std::vector<uint8_t> text;
-            bool malformed = false;
-            if (cflag == 0 && cmethod == 0) {
-              if (text_len > kRawProfileTextLimit) {
-                AddWarning(warnings, "IPTC data is too large; IPTC was skipped");
-                return false;
+            nul = (const uint8_t*)std::memchr(data + idx, 0, len - idx);
+            if (nul) {
+              idx = (size_t)(nul - data) + 1;
+              const size_t text_len = len - idx;
+              if (cflag == 0 && cmethod == 0) {
+                if (text_len > kRawProfileTextLimit) {
+                  too_large = true;
+                } else {
+                  text.assign(data + idx, data + len);
+                }
+              } else if (cflag == 1 && cmethod == 0) {
+                const internal::ZlibStatus st = internal::InflateZlib(
+                    data + idx, text_len, kRawProfileTextLimit, &text);
+                if (st == internal::ZlibStatus::kTooLarge) {
+                  too_large = true;
+                } else if (st != internal::ZlibStatus::kOk) {
+                  corrupt = true;
+                }
+              } else {
+                corrupt = true;
               }
-              text.assign(data + idx, data + idx + text_len);
-            } else if (cflag == 1 && cmethod == 0) {
-              const internal::ZlibStatus st = internal::InflateZlib(
-                  data + idx, text_len, kRawProfileTextLimit, &text);
-              if (st == internal::ZlibStatus::kTooLarge) {
-                AddWarning(warnings, "IPTC data is too large; IPTC was skipped");
-                return false;
-              }
-              malformed = (st != internal::ZlibStatus::kOk);
             } else {
-              malformed = true;
+              corrupt = true;
             }
-            if (malformed) {
-              AddWarning(warnings,
-                         "compressed PNG iTXt IPTC is corrupted; IPTC was skipped");
-              return false;
-            }
-            const RawProfileStatus st = ParseRawProfileText(text, iptc);
-            if (st == RawProfileStatus::kOk) return true;
-            if (st == RawProfileStatus::kTooLarge) {
-              AddWarning(warnings, "IPTC data is too large; IPTC was skipped");
-            } else {
-              AddWarning(warnings,
-                         "PNG raw profile IPTC is malformed; IPTC was skipped");
-            }
-            return false;
+          } else {
+            corrupt = true;
+          }
+        } else {
+          corrupt = true;
+        }
+      } else if (is_text) {
+        const size_t text_len = len - (kKeywordLen + 1);
+        if (text_len > kRawProfileTextLimit) {
+          too_large = true;
+        } else {
+          text.assign(data + kKeywordLen + 1, data + len);
+        }
+      } else {  // zTXt
+        const size_t idx = kKeywordLen + 1;
+        if (idx >= len || data[idx] != 0) {
+          corrupt = true;
+        } else {
+          const size_t zlen = len - idx - 1;
+          const internal::ZlibStatus st = internal::InflateZlib(
+              data + idx + 1, zlen, kRawProfileTextLimit, &text);
+          if (st == internal::ZlibStatus::kTooLarge) {
+            too_large = true;
+          } else if (st != internal::ZlibStatus::kOk) {
+            corrupt = true;
           }
         }
       }
+      if (too_large) {
+        AddWarning(warnings, "IPTC data is too large; IPTC was skipped");
+        return false;
+      }
+      if (corrupt) {
+        AddWarning(warnings,
+                   "compressed PNG text IPTC is corrupted; IPTC was skipped");
+        return false;
+      }
+      const RawProfileStatus st = ParseRawProfileText(text, iptc);
+      if (st == RawProfileStatus::kOk) return true;
+      if (st == RawProfileStatus::kTooLarge) {
+        AddWarning(warnings, "IPTC data is too large; IPTC was skipped");
+      } else {
+        AddWarning(warnings,
+                   "PNG raw profile IPTC is malformed; IPTC was skipped");
+      }
+      return false;
     } else if (std::memcmp(type, "IEND", 4) == 0) {
       break;
     }
