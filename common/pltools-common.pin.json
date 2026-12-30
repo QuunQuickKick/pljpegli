@@ -1,8 +1,8 @@
 {
     "schema":  1,
     "project":  "pltools-common",
-    "version":  "0.10.2",
-    "commit":  "dc83f2dd16d0625eb6c1b0a5849ad80fabe1dd19",
+    "version":  "0.10.3",
+    "commit":  "1cd76dd28b2624130efcc46ed834c4ada5e650c1",
     "repository":  "https://github.com/QuunQuickKick/plcommon.git",
     "files":  [
                   {
@@ -15,7 +15,7 @@
                   },
                   {
                       "path":  "CHANGELOG.md",
-                      "sha256":  "43792ee7daca482d1467da46705628dffcc05882d4ca41f37d187ab580a07941"
+                      "sha256":  "beacb4d73eba0d4daa6f7f7b994a1c7f8a19262898f0e719dc9d87060fa1ab85"
                   },
                   {
                       "path":  "CMakeLists.txt",
@@ -127,7 +127,7 @@
                   },
                   {
                       "path":  "src/tiff_exif.cc",
-                      "sha256":  "f80ca1d6bad9726ac50bfb47ccfd6171e65e0f6ad39572f56c0643a2f2b10a66"
+                      "sha256":  "09fab82e5e6595658bb6ad166880b21558715ad0cb431f1197ad04b5fc666fbf"
                   },
                   {
                       "path":  "src/wic.cc",
@@ -135,7 +135,7 @@
                   },
                   {
                       "path":  "tests/test_main.cc",
-                      "sha256":  "ae582982169f908794284ad5d860647af8883af1228ca863ac0c3fa8a49bd441"
+                      "sha256":  "1f6714630fe984384f7e27c6ca9bd6f4a7e0c9463b64deb8e59f3223c01b63d6"
                   },
                   {
                       "path":  "tests/test-import-scripts.ps1",
@@ -151,7 +151,7 @@
                   },
                   {
                       "path":  "VERSION",
-                      "sha256":  "22b338099aa2f173dda116a3985f56aa3e61f8e35c3b2e7e1771bd2d33e7fad9"
+                      "sha256":  "0de09bbce2778f7e98f21c3f88a004b87ac9c3540bb2ff6d98cc8441dbdbf804"
                   }
               ]
 }

@@ -47,7 +47,7 @@
 - 中間ファイルを残したい場合は `delete_temp=false` にしてください。
 - **`delete_temp=true`（既定）は `temp_suffixes` に一致するファイルを削除します。** 通常の写真ファイルでも、名前が `_DxO` / `_openWith`、または ini や `--temp-suffix` で追加した接尾辞で終わっていると中間ファイルとみなされ、エンコード成功後に削除されます。心当たりがある場合は `delete_temp=false` または `--keep-temp` を使用してください。
 - 出力先を分けたい場合は `outdir=D:\Export\JPEG` のように指定してください。
-- XMP は JPEG の APP1 セグメントに格納します。1 セグメントの上限（XMP 本体 65,504 バイト）を超える場合は、まず `<?xpacket end...?>` 直前のパディング空白だけを削り、それでも収まらないときは警告（`note:`）を出してスキップします。JPEG 入力の Extended XMP は、標準 XMP がある場合に限り標準 XMP の直後へそのまま再格納します。PNG の圧縮 iTXt XMP は zlib で展開して保持します（壊れている場合は警告してスキップ）。BMP / GIF 入力には XMP はありません。
+- XMP は JPEG の APP1 セグメントに格納します。1 セグメントの上限（XMP 本体 65,504 バイト）を超える場合は、まず `<?xpacket end...?>` 直前のパディング空白だけを削り、それでも収まらないときは警告（`note:`）を出してスキップします。JPEG 入力の Extended XMP は、標準 XMP がある場合に限り標準 XMP の直後へそのまま再格納します。PNG の圧縮テキスト XMP（iTXt / zTXt）は zlib で展開して保持します（壊れている場合は警告してスキップ）。BMP / GIF 入力には XMP はありません。
 - ログ `%LOCALAPPDATA%\pljpegli\pljpegli.log` には処理したファイルのフルパスが記録されます（ローカル専用）。
 - アルファチャンネル付きの PNG/TIFF は、アルファを合成せずに破棄して RGB としてエンコードします。
 - エラー時、PhotoLab から起動された場合（コンソールなし）はメッセージボックスを表示し、`%LOCALAPPDATA%\pljpegli\pljpegli.log` に記録します。
@@ -147,4 +147,4 @@ temp_suffixes=_DxO, _openWith, _NewSuffix
 - **中間の `_DxO.tif` を残したい**: `delete_temp=false` にしてください。
 - **以前のバージョンで作られた `元名_DxO.tif` が残っている**: 旧版は `_DxO` を中間ファイルと認識していませんでした。新版に差し替えて再エクスポートすると `元名_jpegli.jpg` が作られ、`元名_DxO.tif` は削除されます。旧版が作った `元名_DxO_jpegli.jpg` は不要であれば手動で削除してください。
 - **ICC プロファイルが出力に入らない**: PhotoLab のエクスポート設定でカラープロファイルを埋め込むようにしてください（ログの `ICC no` は元 TIFF に ICC が無いことを示します）。
-- **XMP が出力に含まれない**: ログに `note:` が出ていないか確認してください。パディングを削っても 65,504 バイトを超える XMP や、壊れた PNG の圧縮 iTXt XMP は警告してスキップします。BMP / GIF 入力には XMP がありません。`--no-xmp` や `keep_xmp=false` が指定されていないかも確認してください。
+- **XMP が出力に含まれない**: ログに `note:` が出ていないか確認してください。パディングを削っても 65,504 バイトを超える XMP や、壊れた PNG の圧縮テキスト XMP は警告してスキップします。BMP / GIF 入力には XMP がありません。`--no-xmp` や `keep_xmp=false` が指定されていないかも確認してください。

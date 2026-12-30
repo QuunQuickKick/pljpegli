@@ -50,16 +50,16 @@
 
 ## 制限事項・補足
 
-- 保持するメタデータは **ICC プロファイル・EXIF・XMP・IPTC** です。IPTC は JPEG APP13 Photoshop IRB（8BIM 0x0404）またはクラシック TIFF のタグ 34377 / 33723 から取得し、JPEG の APP13 Photoshop IRB として格納します。JUMBF / JPEG コメント / PNG テキストチャンクはコピーしません。
+- 保持するメタデータは **ICC プロファイル・EXIF・XMP・IPTC** です。IPTC は JPEG APP13 Photoshop IRB（8BIM 0x0404）、クラシック TIFF のタグ 34377 / 33723、PNG の raw profile（`Raw profile type iptc`）から取得し、JPEG の APP13 Photoshop IRB として格納します。JUMBF / JPEG コメント / その他の PNG テキストチャンクはコピーしません。
 - XMP の取得は、TIFF はタグ 700（WIC で取れなければクラシック TIFF の IFD0 を直接解析）、PNG は iTXt / tEXt / zTXt の `XML:com.adobe.xmp`（非圧縮・zlib 圧縮）、JPEG は標準 APP1 XMP です。JPEG 入力の Extended XMP は標準 XMP がある場合に限り、生の APP1 セグメントとして出力 JPEG へそのまま保持します。PNG の圧縮テキスト（iTXt / zTXt）は zlib で展開して保持し、壊れている場合は警告を出してスキップします。BMP / GIF 入力には EXIF / XMP はありません（ICC は WIC が返す場合のみ保持）。
-- 出力 JPEG のマーカー順は ICC（APP2）→ XMP（APP1）→ EXIF（APP1）です。XMP 本体が 65,504 バイトを超える場合は APP1 に収まらないため警告を出してスキップします。
+- 出力 JPEG のマーカー順は ICC（APP2）→ XMP（APP1、Extended XMP を含む）→ EXIF（APP1）→ IPTC（APP13）です。XMP 本体が 65,504 バイトを超える場合は、まずパディング空白を削って収め、それでも収まらない場合だけ警告してスキップします。
 - pljpegli は XYB モードには対応していません（通常の YCbCr JPEG のみ）。XYB が必要な場合は本家 `cjpegli.exe --xyb` を直接使ってください（ただし XYB を正しく表示できるデコーダは限られます）。
 - 色変換は行いません。出力 JPEG の色は PhotoLab のエクスポート設定（埋め込まれる ICC）に依存します。
 - JPEG を入力にすると再圧縮になります（非可逆）。PhotoLab からは TIFF または PNG を渡してください。
 - アルファチャンネル付きの PNG/TIFF は、アルファを合成せずに破棄して RGB としてエンコードします。
-- 65KB を超える EXIF（APP1 に収まらないもの）は埋め込まずスキップします。
+- JPEG の APP1 に収まらない EXIF（65,533 バイト超）は、TIFF 入力では MakerNote などから省略し、それでも収まらない場合や PNG eXIf の場合は EXIF 全体をスキップします。
 - メタデータの警告（`note:`）はコンソールと `%LOCALAPPDATA%\pljpegli\pljpegli.log` に記録されます。
-- PNG の圧縮 iTXt XMP は zlib で展開して保持します。展開結果が 16 MiB を超える場合や壊れている場合は警告してスキップします。
+- PNG の圧縮テキスト XMP（iTXt / zTXt）は zlib で展開して保持します。展開結果が 16 MiB を超える場合や壊れている場合は警告してスキップします。
 - 260 文字を超える長いパスは未対応です（Windows の `longPathAware` 未対応）。
 - libjpeg-turbo は NASM なしでビルドしているため SIMD 無効です。これは `cjpegli.exe` の JPEG **入力デコード**のみに影響し、PNG 入力やエンコード性能には影響しません（`pljpegli.exe` は WIC でデコードします）。
 - Windows x64 のみ対応です（ARM64 は未対応）。

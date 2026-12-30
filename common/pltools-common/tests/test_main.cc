@@ -432,12 +432,12 @@ std::vector<uint8_t> BuildSyntheticTiff(bool le,
                                         std::vector<TestTiffEntry> gps,
                                         std::vector<TestTiffEntry> interop,
                                         bool with_thumbnail) {
+  if (!interop.empty())
+    exif.push_back(TestEntry(40965, 4, 1, std::vector<uint8_t>(4, 0)));
   if (!exif.empty())
     ifd0.push_back(TestEntry(34665, 4, 1, std::vector<uint8_t>(4, 0)));
   if (!gps.empty())
     ifd0.push_back(TestEntry(34853, 4, 1, std::vector<uint8_t>(4, 0)));
-  if (!interop.empty())
-    exif.push_back(TestEntry(40965, 4, 1, std::vector<uint8_t>(4, 0)));
   std::vector<TestTiffEntry> ifd1;
   if (with_thumbnail) {
     ifd1.push_back(TestEntry(256, 4, 1, TestBytes32(1, le)));
@@ -1084,6 +1084,30 @@ void TestTiffExifExtraction() {
     CHECK(too_small == TiffExifStatus::kTooLarge);
     CHECK(tiny.empty());
     CHECK(!tiny_warnings.empty());
+  }
+
+  // An ExifIFD containing only the Interop pointer must still be linked from
+  // IFD0 after the ExifIFD pointer entries are rebuilt.
+  {
+    std::vector<TestTiffEntry> ifd0 = {TestAsciiEntry(271, "NIKON")};
+    std::vector<TestTiffEntry> interop = {TestAsciiEntry(1, "R98")};
+    const std::wstring path = dir.file(L"interop_only.tif");
+    CHECK(WriteBytes(path,
+                     BuildSyntheticTiff(true, ifd0, {}, {}, interop, false)));
+    std::vector<uint8_t> exif;
+    std::vector<std::string> warnings;
+    CHECK(ExtractExifFromTiffFile(path, kMaxJpegExifBytes, &exif, &warnings) ==
+          TiffExifStatus::kOk);
+    ExifTestView v;
+    CHECK(v.Init(exif));
+    std::vector<uint8_t> data;
+    CHECK(v.Find(v.ifd0, 34665, nullptr, nullptr, &data));
+    const uint32_t exif_off = v.Pointer(v.ifd0, 34665);
+    CHECK(exif_off != 0);
+    const uint32_t interop_off = v.Pointer(exif_off, 40965);
+    CHECK(interop_off != 0);
+    CHECK(v.Find(interop_off, 1, nullptr, nullptr, &data));
+    CHECK(TestTrimmed(data) == "R98");
   }
 
   // Unknown field types are skipped with a warning, other tags survive.

@@ -376,9 +376,11 @@ bool BuildCompactTiff(bool little_endian, std::vector<OutEntry> ifd0,
   out_tiff->clear();
   if (exif.empty() && gps.empty() && interop.empty() && ifd0.empty())
     return false;
+  // Interop lives under ExifIFD, so add its pointer before deciding whether
+  // IFD0 needs an ExifIFD pointer (the ExifIFD may contain only this pointer).
+  if (!interop.empty()) exif.push_back(MakePointer(40965, little_endian));
   if (!exif.empty()) ifd0.push_back(MakePointer(34665, little_endian));
   if (!gps.empty()) ifd0.push_back(MakePointer(34853, little_endian));
-  if (!interop.empty()) exif.push_back(MakePointer(40965, little_endian));
   SortByTag(&ifd0);
   SortByTag(&exif);
   SortByTag(&gps);
