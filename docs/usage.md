@@ -10,7 +10,7 @@
   - 16bit 入力は 16bit のまま jpegli に渡します（8bit に丸めません）。
   - ICC プロファイルは色変換せずそのまま JPEG に埋め込みます（sRGB / Adobe RGB / Display P3 / ProPhoto など何でも可）。
   - EXIF（カメラ・レンズ・露出・撮影日時・著作権・GPS など）を保持します。
-  - XMP（TIFF タグ 700 / PNG の非圧縮 iTXt / JPEG の標準 APP1 XMP）を JPEG APP1 セグメントとして保持します。
+  - XMP（TIFF タグ 700 / PNG の iTXt（非圧縮・zlib 圧縮）/ JPEG の標準 APP1 XMP）を JPEG APP1 セグメントとして保持します。
   - PhotoLab が渡す `"パス"` 形式の引数（スペースや日本語を含むパス、複数ファイル）に対応します。
 
 ## DxO PhotoLab 9 での設定手順
@@ -46,7 +46,7 @@
 - 中間ファイルを残したい場合は `delete_temp=false` にしてください。
 - **`delete_temp=true`（既定）は `temp_suffixes` に一致するファイルを削除します。** 通常の写真ファイルでも、名前が `_DxO` / `_openWith`、または ini や `--temp-suffix` で追加した接尾辞で終わっていると中間ファイルとみなされ、エンコード成功後に削除されます。心当たりがある場合は `delete_temp=false` または `--keep-temp` を使用してください。
 - 出力先を分けたい場合は `outdir=D:\Export\JPEG` のように指定してください。
-- XMP は JPEG の APP1 セグメントに格納します。1 セグメントの上限（XMP 本体 65,504 バイト）を超える場合は、まず `<?xpacket end...?>` 直前のパディング空白だけを削り、それでも収まらないときは警告（`note:`）を出してスキップします。JPEG 入力の Extended XMP は、標準 XMP がある場合に限り標準 XMP の直後へそのまま再格納します。PNG の圧縮 iTXt XMP は非対応です。BMP / GIF 入力には XMP はありません。
+- XMP は JPEG の APP1 セグメントに格納します。1 セグメントの上限（XMP 本体 65,504 バイト）を超える場合は、まず `<?xpacket end...?>` 直前のパディング空白だけを削り、それでも収まらないときは警告（`note:`）を出してスキップします。JPEG 入力の Extended XMP は、標準 XMP がある場合に限り標準 XMP の直後へそのまま再格納します。PNG の圧縮 iTXt XMP は zlib で展開して保持します（壊れている場合は警告してスキップ）。BMP / GIF 入力には XMP はありません。
 - ログ `%LOCALAPPDATA%\pljpegli\pljpegli.log` には処理したファイルのフルパスが記録されます（ローカル専用）。
 - アルファチャンネル付きの PNG/TIFF は、アルファを合成せずに破棄して RGB としてエンコードします。
 - エラー時、PhotoLab から起動された場合（コンソールなし）はメッセージボックスを表示し、`%LOCALAPPDATA%\pljpegli\pljpegli.log` に記録します。
@@ -116,7 +116,7 @@ temp_suffixes=_DxO, _openWith, _NewSuffix
 | 入力形式 | ICC | EXIF | XMP |
 |---|---|---|---|
 | **TIFF**（8/16bit、先頭フレーム） | WIC のカラープロファイル（空なら WIC 経由でタグ 34675） | クラシック TIFF の IFD を直接解析して APP1 を構築（IFD0 の未知タグ・Rating、ExifIFD / GPS / Interop、MakerNote を保持。画像構造タグと IFD1 サムネイルは除く。BigTIFF・解析失敗時は WIC 再構築。65,533 バイト超は MakerNote などから省略して `note:`） | タグ 700（WIC、取れなければクラシック TIFF の IFD0 を直接解析。リトル／ビッグ両対応） |
-| **PNG**（8/16bit） | WIC（空なら WIC 経由で iCCP） | `eXIf` チャンク（65,533 バイトまで） | 非圧縮 iTXt の `XML:com.adobe.xmp` のみ。圧縮 iTXt は警告してスキップ |
+| **PNG**（8/16bit） | WIC（空なら WIC 経由で iCCP） | `eXIf` チャンク（65,533 バイトまで） | `iTXt` の `XML:com.adobe.xmp`（非圧縮・zlib 圧縮。壊れた圧縮や展開後の上限超過は警告してスキップ） |
 | **JPEG** | WIC（APP2） | APP1 `Exif\0\0`（最初の 1 つ） | APP1 標準 XMP（最初の 1 つ）と Extended XMP セグメント（標準 XMP がある場合）。Extended XMP は生の APP1 のまま再格納 |
 | **BMP** | WIC が返す場合のみ（V5 埋め込みプロファイル） | なし | なし |
 | **GIF** | WIC が返す場合のみ（通常なし） | なし | なし（XMP DataXMP 拡張は非対応） |
@@ -146,4 +146,4 @@ temp_suffixes=_DxO, _openWith, _NewSuffix
 - **中間の `_DxO.tif` を残したい**: `delete_temp=false` にしてください。
 - **以前のバージョンで作られた `元名_DxO.tif` が残っている**: 旧版は `_DxO` を中間ファイルと認識していませんでした。新版に差し替えて再エクスポートすると `元名_jpegli.jpg` が作られ、`元名_DxO.tif` は削除されます。旧版が作った `元名_DxO_jpegli.jpg` は不要であれば手動で削除してください。
 - **ICC プロファイルが出力に入らない**: PhotoLab のエクスポート設定でカラープロファイルを埋め込むようにしてください（ログの `ICC no` は元 TIFF に ICC が無いことを示します）。
-- **XMP が出力に含まれない**: ログに `note:` が出ていないか確認してください。パディングを削っても 65,504 バイトを超える XMP や PNG の圧縮 iTXt は警告してスキップします。BMP / GIF 入力には XMP がありません。`--no-xmp` や `keep_xmp=false` が指定されていないかも確認してください。
+- **XMP が出力に含まれない**: ログに `note:` が出ていないか確認してください。パディングを削っても 65,504 バイトを超える XMP や、壊れた PNG の圧縮 iTXt XMP は警告してスキップします。BMP / GIF 入力には XMP がありません。`--no-xmp` や `keep_xmp=false` が指定されていないかも確認してください。

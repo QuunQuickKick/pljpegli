@@ -22,6 +22,7 @@ add_library(plcommon STATIC
   src/progress_window.cc
   src/exif.cc
   src/tiff_exif.cc
+  src/inflate.cc
   src/job.cc
   src/wic.cc
 )

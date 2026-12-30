@@ -730,7 +730,7 @@ def main():
             check(not im.info.get("icc_profile"), "XMP-only PNG should not gain ICC")
         check("XMP yes" in out and "EXIF no" in out, f"XMP-only log: {out!r}")
 
-    # (b) PNG with compressed iTXt XMP: warning, XMP skipped
+    # (b) PNG with compressed iTXt XMP: inflated and preserved
     comp_png = os.path.join(xmpdir, "xmp_compressed.png")
     Image.fromarray(np.zeros((48, 64, 3), np.uint8), "RGB").save(comp_png)
     make_testdata.inject_png_itxt(comp_png, "XML:com.adobe.xmp", XMP,
@@ -738,13 +738,38 @@ def main():
     rc, out, err = run(["-o", xmpdir, "--suffix", "_comp", comp_png])
     p = os.path.join(xmpdir, "xmp_compressed_comp.jpg")
     check(rc == 0 and os.path.exists(p), f"compressed PNG XMP: rc={rc} {err}")
-    check("compressed PNG iTXt XMP is not supported" in out,
-          f"compressed XMP warning missing: {out!r}")
     if os.path.exists(p):
-        check(jpeg_xmp(p) == b"", "compressed PNG XMP should be skipped")
-        check("XMP no" in out, f"compressed XMP log should be XMP no: {out!r}")
+        check(jpeg_xmp(p) == XMP,
+              "compressed PNG XMP should be inflated and preserved")
+        check("XMP yes" in out, f"compressed XMP log should be XMP yes: {out!r}")
+        check("corrupted" not in out, f"valid compressed XMP warned: {out!r}")
         with Image.open(p) as im:
             check(im.size == (64, 48), "compressed XMP output size")
+
+    # (b2) PNG with a corrupted compressed iTXt XMP: warning, XMP skipped
+    bad_comp = os.path.join(xmpdir, "xmp_compressed_bad.png")
+    shutil.copyfile(comp_png, bad_comp)
+    bd = bytearray(read_bytes(bad_comp))
+    ppos = 8
+    while ppos + 12 <= len(bd):
+        ln = struct.unpack_from(">I", bd, ppos)[0]
+        typ = bytes(bd[ppos + 4:ppos + 8])
+        if typ == b"iTXt":
+            bd[ppos + 8 + ln - 1] ^= 0xFF
+            break
+        ppos += 12 + ln
+    with open(bad_comp, "wb") as f:
+        f.write(bd)
+    rc, out, err = run(["-o", xmpdir, "--suffix", "_compbad", bad_comp])
+    p_bad = os.path.join(xmpdir, "xmp_compressed_bad_compbad.jpg")
+    check(rc == 0 and os.path.exists(p_bad),
+          f"corrupted compressed PNG XMP: rc={rc} {err}")
+    check("compressed PNG iTXt XMP is corrupted; XMP was skipped" in out,
+          f"corrupted compressed XMP warning missing: {out!r}")
+    if os.path.exists(p_bad):
+        check(jpeg_xmp(p_bad) == b"", "corrupted compressed XMP should be skipped")
+        check("XMP no" in out,
+              f"corrupted compressed XMP log should be XMP no: {out!r}")
 
     # (c) Large XMP (> 64 KB): pljpegli warns and skips it
     big_xmp = (b'<x:xmpmeta xmlns:x="adobe:ns:meta/">' +

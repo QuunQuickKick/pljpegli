@@ -768,6 +768,101 @@ void TestXmpHelpers() {
   CHECK(!w2.empty());
 }
 
+void TestPngCompressedXmp() {
+  using namespace pl;
+  auto chunk = [](const char type[4], const std::vector<uint8_t>& data) {
+    std::vector<uint8_t> out;
+    const uint32_t n = (uint32_t)data.size();
+    out.push_back((uint8_t)(n >> 24));
+    out.push_back((uint8_t)(n >> 16));
+    out.push_back((uint8_t)(n >> 8));
+    out.push_back((uint8_t)n);
+    out.insert(out.end(), type, type + 4);
+    out.insert(out.end(), data.begin(), data.end());
+    out.insert(out.end(), {0, 0, 0, 0});  // CRC is not checked by the parser
+    return out;
+  };
+  auto make_png = [&](const std::vector<uint8_t>& compressed) {
+    std::vector<uint8_t> itxt;
+    const std::string kw = "XML:com.adobe.xmp";
+    itxt.insert(itxt.end(), kw.begin(), kw.end());
+    itxt.push_back(0);
+    itxt.push_back(1);  // compressed
+    itxt.push_back(0);  // zlib
+    itxt.push_back(0);  // empty language tag
+    itxt.push_back(0);  // empty translated keyword
+    itxt.insert(itxt.end(), compressed.begin(), compressed.end());
+    std::vector<uint8_t> png = {137, 80, 78, 71, 13, 10, 26, 10};
+    const std::vector<uint8_t> ihdr(13, 0);
+    auto h = chunk("IHDR", ihdr);
+    auto t = chunk("iTXt", itxt);
+    auto e = chunk("IEND", {});
+    png.insert(png.end(), h.begin(), h.end());
+    png.insert(png.end(), t.begin(), t.end());
+    png.insert(png.end(), e.begin(), e.end());
+    return png;
+  };
+
+  TempDir dir;
+  // Fixed-Huffman zlib stream from zlib.compress(<x:xmpmeta .../>).
+  const std::vector<uint8_t> fixed = {
+      0x78, 0xDA, 0xB3, 0xA9, 0xB0, 0xAA, 0xC8, 0x2D, 0xC8, 0x4D, 0x2D, 0x49,
+      0x54, 0xA8, 0xC8, 0xCD, 0xC9, 0x2B, 0xB6, 0xAA, 0xB0, 0x55, 0x4A, 0x4C,
+      0xC9, 0x4F, 0x4A, 0xB5, 0x02, 0xB2, 0x41, 0xC2, 0xFA, 0x4A, 0x76, 0x36,
+      0x45, 0x29, 0x69, 0x56, 0x41, 0x2E, 0x6E, 0xFA, 0x76, 0x36, 0xFA, 0x70,
+      0xE5, 0x76, 0x00, 0x61, 0x93, 0x14, 0x26};
+  const std::string expect_fixed =
+      "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF/></x:xmpmeta>";
+  const std::wstring p1 = dir.file(L"fixed.png");
+  CHECK(WriteBytes(p1, make_png(fixed)));
+  std::vector<uint8_t> exif, xmp;
+  std::vector<std::string> warnings;
+  ExtractMetadataFromPngFile(p1, &exif, &xmp, &warnings);
+  CHECK(std::string(xmp.begin(), xmp.end()) == expect_fixed);
+  CHECK(warnings.empty());
+
+  // Stored (uncompressed DEFLATE block) zlib stream for "abcd".
+  const std::vector<uint8_t> stored = {0x78, 0x01, 0x01, 0x04, 0x00,
+                                       0xFB, 0xFF, 'a',  'b',  'c', 'd',
+                                       0x03, 0xD8, 0x01, 0x8B};
+  const std::wstring p2 = dir.file(L"stored.png");
+  CHECK(WriteBytes(p2, make_png(stored)));
+  xmp.clear();
+  warnings.clear();
+  ExtractMetadataFromPngFile(p2, &exif, &xmp, &warnings);
+  CHECK(std::string(xmp.begin(), xmp.end()) == "abcd");
+  CHECK(warnings.empty());
+
+  // Corrupted compressed stream: warning, XMP skipped.
+  std::vector<uint8_t> bad = fixed;
+  bad[10] ^= 0xFF;
+  const std::wstring p3 = dir.file(L"bad.png");
+  CHECK(WriteBytes(p3, make_png(bad)));
+  xmp.clear();
+  warnings.clear();
+  ExtractMetadataFromPngFile(p3, &exif, &xmp, &warnings);
+  CHECK(xmp.empty());
+  CHECK(warnings.size() == 1);
+  if (!warnings.empty()) {
+    CHECK(warnings[0].find("compressed PNG iTXt XMP is corrupted") !=
+          std::string::npos);
+  }
+
+  // Unsupported compression method -> warning, XMP skipped.
+  const std::wstring p4 = dir.file(L"bad_method.png");
+  std::vector<uint8_t> png = make_png(fixed);
+  // iTXt chunk layout: signature(8) + IHDR chunk(12+13) + length(4) + "iTXt"
+  // + keyword(17) + NUL + cflag + cmethod.
+  const size_t cmethod_pos = 8 + 25 + 4 + 4 + 17 + 1 + 1;
+  png[cmethod_pos] = 1;
+  CHECK(WriteBytes(p4, png));
+  xmp.clear();
+  warnings.clear();
+  ExtractMetadataFromPngFile(p4, &exif, &xmp, &warnings);
+  CHECK(xmp.empty());
+  CHECK(!warnings.empty());
+}
+
 void TestTiffExifExtraction() {
   using namespace pl;
   TempDir dir;
@@ -1067,6 +1162,7 @@ int main() {
   TestAtomicWrite();
   TestExifAndMetadata();
   TestXmpHelpers();
+  TestPngCompressedXmp();
   TestTiffExifExtraction();
   TestBatchReservations();
   TestWicHelpers();

@@ -13,6 +13,7 @@
 #include <cwchar>
 #include <cwctype>
 
+#include "inflate.h"
 #include "pl/file_io.h"
 
 using Microsoft::WRL::ComPtr;
@@ -618,7 +619,7 @@ XmpStatus PropToXmp(const PROPVARIANT& v, std::vector<uint8_t>* out) {
 
 // Parses an iTXt chunk looking for the XMP keyword "XML:com.adobe.xmp".
 void ParsePngItxtXmp(const uint8_t* data, size_t len, std::vector<uint8_t>* xmp,
-                     bool* saw_compressed, bool* too_large) {
+                     bool* compressed_invalid, bool* too_large) {
   static const char kKeyword[] = "XML:com.adobe.xmp";
   constexpr size_t kKeywordLen = sizeof(kKeyword) - 1;
   if (len < kKeywordLen + 1) return;
@@ -637,11 +638,28 @@ void ParsePngItxtXmp(const uint8_t* data, size_t len, std::vector<uint8_t>* xmp,
   p = (const uint8_t*)memchr(data + idx, 0, len - idx);
   if (!p) return;  // translated keyword
   idx = (size_t)(p - data) + 1;
-  if (cflag != 0 || cmethod != 0) {
-    *saw_compressed = true;
+  const size_t text_len = len - idx;
+  if (cflag == 1 && cmethod == 0) {
+    if (text_len == 0) return;
+    std::vector<uint8_t> inflated;
+    const internal::ZlibStatus st =
+        internal::InflateZlib(data + idx, text_len, kMaxXmpBytes, &inflated);
+    if (st == internal::ZlibStatus::kTooLarge) {
+      *too_large = true;
+      return;
+    }
+    if (st != internal::ZlibStatus::kOk) {
+      *compressed_invalid = true;
+      return;
+    }
+    if (inflated.empty()) return;
+    if (xmp->empty()) *xmp = std::move(inflated);
     return;
   }
-  const size_t text_len = len - idx;
+  if (cflag != 0 || cmethod != 0) {
+    *compressed_invalid = true;
+    return;
+  }
   if (text_len == 0) return;
   if (text_len > kMaxXmpBytes) {
     *too_large = true;
@@ -804,7 +822,7 @@ void ExtractMetadataFromPngFile(const std::wstring& path,
   static const uint8_t kSig[8] = {137, 80, 78, 71, 13, 10, 26, 10};
   if (bytes.size() < 8 || memcmp(bytes.data(), kSig, 8) != 0) return;
   size_t pos = 8;
-  bool saw_compressed = false;
+  bool compressed_invalid = false;
   bool xmp_too_large = false;
   while (pos + 12 <= bytes.size()) {
     const uint32_t len = ((uint32_t)bytes[pos] << 24) |
@@ -829,7 +847,7 @@ void ExtractMetadataFromPngFile(const std::wstring& path,
       }
     } else if (memcmp(type, "iTXt", 4) == 0) {
       if (xmp->empty()) {
-        ParsePngItxtXmp(data, len, xmp, &saw_compressed, &xmp_too_large);
+        ParsePngItxtXmp(data, len, xmp, &compressed_invalid, &xmp_too_large);
       }
     } else if (memcmp(type, "IEND", 4) == 0) {
       break;
@@ -839,9 +857,9 @@ void ExtractMetadataFromPngFile(const std::wstring& path,
   if (warnings && xmp->empty()) {
     if (xmp_too_large) {
       warnings->push_back("XMP data is too large; XMP was skipped");
-    } else if (saw_compressed) {
+    } else if (compressed_invalid) {
       warnings->push_back(
-          "compressed PNG iTXt XMP is not supported; XMP was skipped");
+          "compressed PNG iTXt XMP is corrupted; XMP was skipped");
     }
   }
 }

@@ -23,7 +23,7 @@ DxO PhotoLab 向けの pltools ファミリーで共有する、BSD-3-Clause の
 |---|---|---|
 | base | 実装済み | 文字列・数値変換、ファイル I/O、パス、出力名、原子的書き込み |
 | ui | 実装済み | コンソール出力・ログ・進捗バー・進捗ウィンドウ |
-| metadata | 実装済み | JPEG/PNG/TIFF の EXIF/XMP 抽出、Extended XMP の取得、XMP パディング調整、TIFF からの直接 EXIF 抽出と WIC 再構築、EXIF 構造検証、Orientation、JPEG マーカー検査 |
+| metadata | 実装済み | JPEG/PNG/TIFF の EXIF/XMP 抽出（PNG の zlib 圧縮 iTXt XMP を含む）、Extended XMP の取得、XMP パディング調整、TIFF からの直接 EXIF 抽出と WIC 再構築、EXIF 構造検証、Orientation、JPEG マーカー検査 |
 | wic | 一部実装 | WIC ピクセル形式の深さ・グレースケール判定、PNG/TIFF ヘッダーからのグレースケール判定。デコード本体の共通化は今後 |
 | job | 一部実装 | 同一バッチ内の入力・生成済み出力を保護する予約管理。処理ループ全体の共通化は今後 |
 
