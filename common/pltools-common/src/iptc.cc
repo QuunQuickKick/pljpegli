@@ -9,6 +9,7 @@
 #include <cstring>
 #include <vector>
 
+#include "inflate.h"
 #include "pl/file_io.h"
 
 namespace pl {
@@ -278,6 +279,151 @@ bool ExtractIptcFromTiffFile(const std::wstring& path,
   }
   if (malformed)
     AddWarning(warnings, "Photoshop IRB is malformed; IPTC was skipped");
+  return false;
+}
+
+namespace {
+
+constexpr size_t kRawProfileTextLimit = 2 * kMaxIptcBytes + 65536;
+
+enum class RawProfileStatus {
+  kOk,
+  kMalformed,
+  kTooLarge,
+};
+
+bool IsHex(uint8_t c) {
+  return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') ||
+         (c >= 'A' && c <= 'F');
+}
+
+int HexValue(uint8_t c) {
+  if (c >= '0' && c <= '9') return c - '0';
+  if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+  return c - 'A' + 10;
+}
+
+bool IsSpaceByte(uint8_t c) {
+  return c == ' ' || c == '\t' || c == '\r' || c == '\n';
+}
+
+// Decodes ImageMagick's raw profile text:
+// "\n<name>\n<length>\n<hex data with optional whitespace>"
+RawProfileStatus ParseRawProfileText(const std::vector<uint8_t>& text,
+                                     std::vector<uint8_t>* iptc) {
+  size_t pos = 0;
+  if (text.empty() || text[0] != '\n') return RawProfileStatus::kMalformed;
+  pos = 1;
+  while (pos < text.size() && text[pos] != '\n') ++pos;
+  if (pos >= text.size()) return RawProfileStatus::kMalformed;
+  ++pos;
+  while (pos < text.size() && IsSpaceByte(text[pos]) && text[pos] != '\n')
+    ++pos;
+  size_t digits = 0;
+  while (pos < text.size() && text[pos] >= '0' && text[pos] <= '9') {
+    ++digits;
+    ++pos;
+  }
+  if (digits == 0 || pos >= text.size() || text[pos] != '\n')
+    return RawProfileStatus::kMalformed;
+  ++pos;
+  std::vector<uint8_t> out;
+  int high = -1;
+  for (; pos < text.size(); ++pos) {
+    const uint8_t c = text[pos];
+    if (IsSpaceByte(c)) continue;
+    if (!IsHex(c)) return RawProfileStatus::kMalformed;
+    if (high < 0) {
+      high = HexValue(c);
+    } else {
+      if (out.size() >= kMaxIptcBytes) return RawProfileStatus::kTooLarge;
+      out.push_back((uint8_t)((high << 4) | HexValue(c)));
+      high = -1;
+    }
+  }
+  if (high >= 0 || out.empty()) return RawProfileStatus::kMalformed;
+  *iptc = std::move(out);
+  return RawProfileStatus::kOk;
+}
+
+}  // namespace
+
+bool ExtractIptcFromPngFile(const std::wstring& path,
+                            std::vector<uint8_t>* iptc,
+                            std::vector<std::string>* warnings) {
+  iptc->clear();
+  static const uint8_t kSig[8] = {137, 80, 78, 71, 13, 10, 26, 10};
+  static const char kKeyword[] = "Raw profile type iptc";
+  constexpr size_t kKeywordLen = sizeof(kKeyword) - 1;
+  std::vector<uint8_t> bytes;
+  if (!ReadFilePrefix(path, kMetadataReadLimit, &bytes)) return false;
+  if (bytes.size() < 8 || std::memcmp(bytes.data(), kSig, 8) != 0)
+    return false;
+  size_t pos = 8;
+  while (pos + 12 <= bytes.size()) {
+    const uint32_t len = ((uint32_t)bytes[pos] << 24) |
+                         ((uint32_t)bytes[pos + 1] << 16) |
+                         ((uint32_t)bytes[pos + 2] << 8) | bytes[pos + 3];
+    const uint8_t* type = bytes.data() + pos + 4;
+    if (len > bytes.size() - pos - 12) break;
+    const uint8_t* data = bytes.data() + pos + 8;
+    if (std::memcmp(type, "iTXt", 4) == 0 && len >= kKeywordLen + 1 &&
+        std::memcmp(data, kKeyword, kKeywordLen) == 0 &&
+        data[kKeywordLen] == 0) {
+      size_t idx = kKeywordLen + 1;
+      if (idx + 2 <= len) {
+        const uint8_t cflag = data[idx];
+        const uint8_t cmethod = data[idx + 1];
+        idx += 2;
+        const uint8_t* nul =
+            (const uint8_t*)std::memchr(data + idx, 0, len - idx);
+        if (nul) {
+          idx = (size_t)(nul - data) + 1;
+          nul = (const uint8_t*)std::memchr(data + idx, 0, len - idx);
+          if (nul) {
+            idx = (size_t)(nul - data) + 1;
+            const size_t text_len = len - idx;
+            std::vector<uint8_t> text;
+            bool malformed = false;
+            if (cflag == 0 && cmethod == 0) {
+              if (text_len > kRawProfileTextLimit) {
+                AddWarning(warnings, "IPTC data is too large; IPTC was skipped");
+                return false;
+              }
+              text.assign(data + idx, data + idx + text_len);
+            } else if (cflag == 1 && cmethod == 0) {
+              const internal::ZlibStatus st = internal::InflateZlib(
+                  data + idx, text_len, kRawProfileTextLimit, &text);
+              if (st == internal::ZlibStatus::kTooLarge) {
+                AddWarning(warnings, "IPTC data is too large; IPTC was skipped");
+                return false;
+              }
+              malformed = (st != internal::ZlibStatus::kOk);
+            } else {
+              malformed = true;
+            }
+            if (malformed) {
+              AddWarning(warnings,
+                         "compressed PNG iTXt IPTC is corrupted; IPTC was skipped");
+              return false;
+            }
+            const RawProfileStatus st = ParseRawProfileText(text, iptc);
+            if (st == RawProfileStatus::kOk) return true;
+            if (st == RawProfileStatus::kTooLarge) {
+              AddWarning(warnings, "IPTC data is too large; IPTC was skipped");
+            } else {
+              AddWarning(warnings,
+                         "PNG raw profile IPTC is malformed; IPTC was skipped");
+            }
+            return false;
+          }
+        }
+      }
+    } else if (std::memcmp(type, "IEND", 4) == 0) {
+      break;
+    }
+    pos += 12 + (size_t)len;
+  }
   return false;
 }
 

@@ -1117,6 +1117,89 @@ void TestIptcHelpers() {
     CHECK(warnings[0].find("Photoshop IRB is malformed") != std::string::npos);
   }
 
+  // PNG iTXt "Raw profile type iptc" (uncompressed and zlib-compressed).
+  const std::vector<uint8_t> png_iptc = {
+      0x1C, 0x02, 0x05, 0x00, 0x05, 'H',  'e',  'l',  'l',
+      'o',  0x1C, 0x02, 0x78, 0x00, 0x03, 'a',  'b',  'c'};
+  auto hexify = [](const std::vector<uint8_t>& d) {
+    static const char kHex[] = "0123456789abcdef";
+    std::string s;
+    for (uint8_t b : d) {
+      s.push_back(kHex[b >> 4]);
+      s.push_back(kHex[b & 15]);
+    }
+    return s;
+  };
+  char len_line[32];
+  std::snprintf(len_line, sizeof(len_line), "%8zu\n", png_iptc.size());
+  std::string profile_text = std::string("\niptc\n") + len_line +
+                             hexify(png_iptc) + "\n";
+  auto png_chunk = [](const char type[4], const std::vector<uint8_t>& d) {
+    std::vector<uint8_t> out;
+    const uint32_t n = (uint32_t)d.size();
+    out.push_back((uint8_t)(n >> 24));
+    out.push_back((uint8_t)(n >> 16));
+    out.push_back((uint8_t)(n >> 8));
+    out.push_back((uint8_t)n);
+    out.insert(out.end(), type, type + 4);
+    out.insert(out.end(), d.begin(), d.end());
+    out.insert(out.end(), {0, 0, 0, 0});
+    return out;
+  };
+  auto make_png_itxt = [&](const std::vector<uint8_t>& payload,
+                           uint8_t cflag) {
+    std::vector<uint8_t> itxt;
+    const std::string kw = "Raw profile type iptc";
+    itxt.insert(itxt.end(), kw.begin(), kw.end());
+    itxt.push_back(0);
+    itxt.push_back(cflag);
+    itxt.push_back(0);
+    itxt.push_back(0);
+    itxt.push_back(0);
+    itxt.insert(itxt.end(), payload.begin(), payload.end());
+    std::vector<uint8_t> png = {137, 80, 78, 71, 13, 10, 26, 10};
+    const std::vector<uint8_t> ihdr(13, 0);
+    auto h = png_chunk("IHDR", ihdr);
+    auto t = png_chunk("iTXt", itxt);
+    auto e = png_chunk("IEND", {});
+    png.insert(png.end(), h.begin(), h.end());
+    png.insert(png.end(), t.begin(), t.end());
+    png.insert(png.end(), e.begin(), e.end());
+    return png;
+  };
+  const std::vector<uint8_t> profile_bytes(profile_text.begin(),
+                                           profile_text.end());
+  const std::wstring p_png = dir.file(L"iptc_plain.png");
+  CHECK(WriteBytes(p_png, make_png_itxt(profile_bytes, 0)));
+  out.clear();
+  warnings.clear();
+  CHECK(ExtractIptcFromPngFile(p_png, &out, &warnings));
+  CHECK(out == png_iptc);
+  CHECK(warnings.empty());
+
+  const std::vector<uint8_t> profile_zlib = {
+      0x78, 0xDA, 0xE3, 0xCA, 0x2C, 0x28, 0x49, 0xE6, 0x52, 0x00, 0x03, 0x43,
+      0x0B, 0x2E, 0xC3, 0x64, 0x03, 0x23, 0x03, 0x53, 0x03, 0x03, 0x03, 0x53,
+      0x13, 0x0B, 0x33, 0x53, 0xB3, 0x64, 0x20, 0x4C, 0x03, 0x89, 0x99, 0x5B,
+      0x00, 0xC5, 0x8C, 0xCD, 0x0C, 0xCD, 0x8C, 0xCC, 0x8C, 0xB9, 0x00, 0x2A,
+      0xF3, 0x0B, 0x27};
+  const std::wstring p_png_z = dir.file(L"iptc_comp.png");
+  CHECK(WriteBytes(p_png_z, make_png_itxt(profile_zlib, 1)));
+  out.clear();
+  warnings.clear();
+  CHECK(ExtractIptcFromPngFile(p_png_z, &out, &warnings));
+  CHECK(out == png_iptc);
+  CHECK(warnings.empty());
+
+  const std::vector<uint8_t> bad_profile = {'b', 'a', 'd'};
+  const std::wstring p_png_bad = dir.file(L"iptc_bad.png");
+  CHECK(WriteBytes(p_png_bad, make_png_itxt(bad_profile, 0)));
+  out.clear();
+  warnings.clear();
+  CHECK(!ExtractIptcFromPngFile(p_png_bad, &out, &warnings));
+  CHECK(out.empty());
+  CHECK(!warnings.empty());
+
   // TIFF tag 33723 as UNDEFINED, raw LONG bytes and byte-swapped LONGs.
   std::vector<uint8_t> padded = iptc;
   while (padded.size() % 4 != 0) padded.push_back(0);

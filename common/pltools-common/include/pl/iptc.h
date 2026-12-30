@@ -29,6 +29,12 @@ bool ExtractIptcFromTiffFile(const std::wstring& path,
                              std::vector<uint8_t>* iptc,
                              std::vector<std::string>* warnings = nullptr);
 
+// Extracts IPTC from a PNG iTXt "Raw profile type iptc" chunk (uncompressed or
+// zlib-compressed hex profile as written by ImageMagick).
+bool ExtractIptcFromPngFile(const std::wstring& path,
+                            std::vector<uint8_t>* iptc,
+                            std::vector<std::string>* warnings = nullptr);
+
 // Builds a JPEG APP13 payload ("Photoshop 3.0\0" + one 8BIM 0x0404 resource)
 // containing the raw IPTC dataset. Returns false if empty or too large for a
 // single APP13 segment.

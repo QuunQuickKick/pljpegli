@@ -1,8 +1,8 @@
 {
     "schema":  1,
     "project":  "pltools-common",
-    "version":  "0.7.0",
-    "commit":  "4332b6494fabc0a5ffba19bd3d20e090b7a4306c",
+    "version":  "0.8.0",
+    "commit":  "c9d16bcdd81fab9d19209653bcf27d5ec046378f",
     "repository":  "https://github.com/QuunQuickKick/plcommon.git",
     "files":  [
                   {
@@ -15,7 +15,7 @@
                   },
                   {
                       "path":  "CHANGELOG.md",
-                      "sha256":  "81bc1ddfe1cc33a16d370dcc3039d66ca34783ed1d7ca5861e8680e6d402f68d"
+                      "sha256":  "05931a5787274d7cff6a8a7c8278c4603d646d3b66a181c08fb33a5777d1b30f"
                   },
                   {
                       "path":  "CMakeLists.txt",
@@ -47,7 +47,7 @@
                   },
                   {
                       "path":  "include/pl/iptc.h",
-                      "sha256":  "8299aad4dd7b1d43afb797d697d8ae9cada2b5eee7fedfaace9515a1864cfd0d"
+                      "sha256":  "0505accaa678052fd57714dced3730ed1607f1f404bd9b1b8795a59838f4e32f"
                   },
                   {
                       "path":  "include/pl/job.h",
@@ -75,7 +75,7 @@
                   },
                   {
                       "path":  "README.md",
-                      "sha256":  "1fe57faf7fd4aef48238f65f8433feb887f1d8b3202dfb70dbdde048ce12324b"
+                      "sha256":  "34f0333fe4814a04e2e88d2bfd4d6b923af4e9a80126ef0b511a374990717a1d"
                   },
                   {
                       "path":  "SECURITY.md",
@@ -107,7 +107,7 @@
                   },
                   {
                       "path":  "src/iptc.cc",
-                      "sha256":  "0ea7403f934135df7fef8163887b906bd5bbfc7a101696b774d34fe135e05475"
+                      "sha256":  "b3ce9eae49016d5d0d619c062050e70ae058669a6165d8c6efd470160c9b7292"
                   },
                   {
                       "path":  "src/job.cc",
@@ -135,7 +135,7 @@
                   },
                   {
                       "path":  "tests/test_main.cc",
-                      "sha256":  "1abdb404934b57962efc8d468453c2df60ca711d81b27714339c1fea82c9f2eb"
+                      "sha256":  "8da8fdaed5073da9b3b3e4327dfa27c301b390b20350c7064f4a19bd7c9b666b"
                   },
                   {
                       "path":  "tests/test-import-scripts.ps1",
@@ -151,7 +151,7 @@
                   },
                   {
                       "path":  "VERSION",
-                      "sha256":  "967d9afb101346667166f2e76e81910bc190488d7d41d50ca0072e9d92f00e32"
+                      "sha256":  "a66780da23103beaf12432b418508966b31a2a3a787f9468a5b6cdaa8667c1ef"
                   }
               ]
 }

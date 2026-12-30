@@ -943,6 +943,21 @@ def main():
         check(app13 == [iptc_irb],
               "TIFF tag 33723 should be copied into a JPEG APP13 IRB")
 
+    iptc_png = os.path.join(xmpdir, "iptc_raw.png")
+    Image.fromarray(np.zeros((24, 32, 3), np.uint8), "RGB").save(iptc_png)
+    profile_text = ("\niptc\n%8d\n%s\n" %
+                    (len(iptc_data), iptc_data.hex())).encode("ascii")
+    make_testdata.inject_png_itxt(iptc_png, "Raw profile type iptc",
+                                  profile_text, compressed=True)
+    rc, out, err = run(["-o", xmpdir, "--suffix", "_iptc", iptc_png])
+    p_png = os.path.join(xmpdir, "iptc_raw_iptc.jpg")
+    check(rc == 0 and os.path.exists(p_png),
+          f"PNG raw profile IPTC: rc={rc} {err}")
+    if os.path.exists(p_png):
+        app13 = [pl for marker, pl in jpeg_segments(p_png) if marker == 0xED]
+        check(app13 == [iptc_irb],
+              "PNG raw profile IPTC should be copied into a JPEG APP13 IRB")
+
     # (e) Big-endian TIFF with tag 700 XMP
     be_tif = os.path.join(xmpdir, "xmp_be.tif")
     be_rgb = np.zeros((32, 48, 3), dtype=np.uint8)

@@ -4,6 +4,15 @@
 共通コアの公開ヘッダーと振る舞いの変更は SemVer に従います。ツールは固定コミットを
 明示的に更新します。
 
+## 0.8.0 - 2026-12-30
+
+### 追加
+
+- `pl/iptc.h` に `ExtractIptcFromPngFile()` を追加。PNG の iTXt キーワード
+  `Raw profile type iptc`（ImageMagick 形式の 16 進プロファイル、非圧縮または
+  zlib 圧縮）から IPTC-NAA データを抽出する。上限は 16 MiB。
+- PNG の raw profile IPTC の単体テストを追加。
+
 ## 0.7.0 - 2026-12-30
 
 ### 追加

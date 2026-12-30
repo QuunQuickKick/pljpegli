@@ -258,6 +258,7 @@ bool DecodeImageWithWic(IWICImagingFactory* factory, const std::wstring& path,
     ExtractIptcFromJpegFile(path, &out->iptc, warnings);
   } else if (container == Container::kPng) {
     ExtractMetadataFromPngFile(path, &out->exif, &out->xmp, warnings);
+    ExtractIptcFromPngFile(path, &out->iptc, warnings);
   } else if (container == Container::kTiff) {
     ComPtr<IWICMetadataQueryReader> reader;
     bool reader_ok = false;
