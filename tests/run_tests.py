@@ -147,6 +147,8 @@ def jpeg_app1_order(path):
             continue
         if payload.startswith(b"http://ns.adobe.com/xap/1.0/\x00"):
             order.append("xmp")
+        elif payload.startswith(b"http://ns.adobe.com/xmp/extension/\x00"):
+            order.append("xmp_ext")
         elif payload.startswith(b"Exif\x00\x00"):
             order.append("exif")
     return order
@@ -783,25 +785,71 @@ def main():
                       "XMP no" in out,
                       f"65,505-byte XMP should warn and log XMP no: {out!r}")
 
-    # (d) JPEG with an Extended XMP segment: warning, main XMP kept
+    # (d) JPEG with Extended XMP segments: segments are passed through to
+    # the JPEG output byte-for-byte after the main XMP APP1 segment.
     ext_jpg = os.path.join(xmpdir, "xmp_extended.jpg")
     shutil.copyfile(os.path.join(DATA, "photo_srgb.jpg"), ext_jpg)
-    ext_payload = (b"http://ns.adobe.com/xmp/extension/\x00" + b"0" * 32 +
-                   struct.pack(">II", len(XMP), 0) + XMP)
-    ext_seg = b"\xff\xe1" + struct.pack(">H", len(ext_payload) + 2) + ext_payload
+    ext_ns = b"http://ns.adobe.com/xmp/extension/\x00"
+    split = len(XMP) // 2
+    ext_payload1 = (ext_ns + b"0" * 32 +
+                    struct.pack(">II", len(XMP), 0) + XMP[:split])
+    ext_payload2 = (ext_ns + b"0" * 32 +
+                    struct.pack(">II", len(XMP), split) + XMP[split:])
+    ext_seg1 = (b"\xff\xe1" + struct.pack(">H", len(ext_payload1) + 2) +
+                ext_payload1)
+    ext_seg2 = (b"\xff\xe1" + struct.pack(">H", len(ext_payload2) + 2) +
+                ext_payload2)
     jb = read_bytes(ext_jpg)
     with open(ext_jpg, "wb") as f:
-        f.write(jb[:2] + ext_seg + jb[2:])
+        f.write(jb[:2] + ext_seg1 + ext_seg2 + jb[2:])
     rc, out, err = run(["-o", xmpdir, "--suffix", "_ext", ext_jpg])
     p = os.path.join(xmpdir, "xmp_extended_ext.jpg")
     check(rc == 0 and os.path.exists(p), f"Extended XMP JPEG: rc={rc} {err}")
-    check("Extended XMP is not supported; only the main XMP packet was kept" in out,
-          f"Extended XMP warning missing: {out!r}")
+    check("Extended XMP is not supported" not in out,
+          f"Extended XMP should be passed through without warning: {out!r}")
     if os.path.exists(p):
         check(jpeg_xmp(p) == XMP, "Extended XMP JPEG should keep the main XMP")
+        ext_out = [payload for marker, payload in jpeg_segments(p)
+                   if marker == 0xE1 and payload.startswith(ext_ns)]
+        check(ext_out == [ext_payload1, ext_payload2],
+              "Extended XMP segments should be preserved byte-for-byte and "
+              "in order")
+        order = jpeg_app1_order(p)
+        check(order[:3] == ["xmp", "xmp_ext", "xmp_ext"] and
+              order[3:] == ["exif"],
+              f"Extended XMP markers should follow the main XMP: {order}")
         with Image.open(p) as im:
             check((im.info.get("exif") or b"") != b"",
                   "Extended XMP JPEG should keep EXIF")
+
+    # (d2) XMP exceeding the APP1 limit only because of packet padding:
+    # whitespace before <?xpacket end?> is trimmed so the XMP content survives.
+    begin = b'<?xpacket begin="\xef\xbb\xbf" id="W5M0MpCehiHzreSzNTczkc9d"?>'
+    body = (b'<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF '
+            b'xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
+            b'<rdf:Description rdf:about="" '
+            b'xmlns:dc="http://purl.org/dc/elements/1.1/">'
+            b"<dc:title>padded</dc:title></rdf:Description></rdf:RDF>"
+            b"</x:xmpmeta>")
+    end = b'<?xpacket end="w"?>'
+    padded = begin + body + b" " * 66000 + end
+    check(len(padded) > 65504, "padded XMP should exceed the APP1 limit")
+    pad_len = 65504 - len(begin) - len(body) - len(end)
+    expected = begin + body + b" " * pad_len + end
+    padded_png = os.path.join(xmpdir, "xmp_padded.png")
+    make_testdata.write_png16(padded_png, np.zeros((16, 16, 3), np.uint8),
+                              b"", b"", padded)
+    rc, out, err = run(["-o", xmpdir, "--suffix", "_padded", padded_png])
+    p_pad = os.path.join(xmpdir, "xmp_padded_padded.jpg")
+    check(rc == 0 and os.path.exists(p_pad),
+          f"padded XMP: rc={rc} {err}")
+    check("XMP padding was trimmed to fit the JPEG APP1 segment" in out,
+          f"padded XMP note missing: {out!r}")
+    if os.path.exists(p_pad):
+        check(jpeg_xmp(p_pad) == expected,
+              "padded XMP should keep its content and only trim padding")
+        check("XMP yes" in out and "too large" not in out,
+              f"padded XMP should be embedded: {out!r}")
 
     # (e) Big-endian TIFF with tag 700 XMP
     be_tif = os.path.join(xmpdir, "xmp_be.tif")

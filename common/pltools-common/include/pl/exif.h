@@ -53,15 +53,25 @@ struct JpegMarkerPresence {
   bool icc = false;
 };
 
+// Removes whitespace padding immediately before the trailing
+// "<?xpacket end...?>" processing instruction when needed so that the packet
+// fits within `max_bytes`. The XMP content itself is never changed. Returns
+// true when the packet fits. Packets without a begin/end wrapper or without
+// enough padding are left unchanged and return false.
+bool FitXmpPacketByTrimmingPadding(std::vector<uint8_t>* xmp,
+                                   size_t max_bytes);
+
 // Single-pass extraction of EXIF (APP1 "Exif\0\0") and standard XMP (APP1
 // "http://ns.adobe.com/xap/1.0/\0") from a JPEG file. `exif` receives the
 // full APP1 payload including the "Exif\0\0" prefix; `xmp` receives the raw
 // XMP packet bytes. Extended XMP segments are detected and reported through
-// `warnings` but their payload is not kept.
-void ExtractMetadataFromJpegFile(const std::wstring& path,
-                                 std::vector<uint8_t>* exif,
-                                 std::vector<uint8_t>* xmp,
-                                 std::vector<std::string>* warnings);
+// `warnings` when `extended_xmp` is null. When `extended_xmp` is non-null and
+// a standard XMP packet is present, it receives the raw APP1 payloads of the
+// Extended XMP segments (for byte-preserving JPEG-to-JPEG passthrough).
+void ExtractMetadataFromJpegFile(
+    const std::wstring& path, std::vector<uint8_t>* exif,
+    std::vector<uint8_t>* xmp, std::vector<std::string>* warnings,
+    std::vector<std::vector<uint8_t>>* extended_xmp = nullptr);
 
 // Single-pass extraction of EXIF (eXIf chunk) and XMP (uncompressed iTXt
 // chunk with keyword "XML:com.adobe.xmp") from a PNG file. `exif` receives an

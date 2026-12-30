@@ -16,7 +16,7 @@
    - 16bit 入力は 16bit のまま保持する。
    - **ICC**: `GetColorContexts` から取得（PNG の iCCP、TIFF のタグ 34675 へのフォールバックあり）。サイズ上限と `acsp` シグネチャを検証。
    - **EXIF**: JPEG は APP1 の `Exif\0\0` セグメント、PNG は `eXIf` チャンクを取得。TIFF はクラシック TIFF の IFD を直接解析し（`tiff_exif.cc`）、IFD0 の未知タグ・Rating、ExifIFD / GPS / Interop の全タグ、MakerNote のバイト列を保持した EXIF APP1 を構築する。画像構造タグと IFD1 サムネイルはコピーしない。BigTIFF や解析失敗時は WIC のメタデータリーダーから再構築し `note:` を出す。JPEG の APP1 上限（65,533 バイト）を超える場合は MakerNote → UserComment などの順で省略して `note:` を出す。
-   - **XMP**（`exif.cc`）: JPEG は APP1 標準 XMP（`http://ns.adobe.com/xap/1.0/\0`）を 1 パスで EXIF と同時に取得（Extended XMP セグメントは検出時に警告、ペイロードは保持しない）。PNG は `iTXt` の `XML:com.adobe.xmp`（非圧縮のみ、圧縮は警告スキップ）。TIFF は WIC の `/ifd/{ushort=700}`（PROPVARIANT の型ゆれを吸収）→ 取得できなければクラシック TIFF の IFD0 タグ 700 を直接解析（リトル／ビッグ両対応、型 1/2/7。IFD0 とタグ値だけをシーク読み出しするためファイルサイズに依存しない）。上限 16 MiB、超過は警告スキップ。BMP / GIF は EXIF / XMP を取得しない。
+   - **XMP**（`exif.cc`）: JPEG は APP1 標準 XMP（`http://ns.adobe.com/xap/1.0/\0`）を 1 パスで EXIF と同時に取得し、Extended XMP セグメントも生の APP1 ペイロードとして取得して出力 JPEG に標準 XMP の直後へそのまま再格納する（標準 XMP が無い場合は警告して破棄）。PNG は `iTXt` の `XML:com.adobe.xmp`（非圧縮のみ、圧縮は警告スキップ）。TIFF は WIC の `/ifd/{ushort=700}`（PROPVARIANT の型ゆれを吸収）→ 取得できなければクラシック TIFF の IFD0 タグ 700 を直接解析（リトル／ビッグ両対応、型 1/2/7。IFD0 とタグ値だけをシーク読み出しするためファイルサイズに依存しない）。上限 16 MiB、超過は警告スキップ。BMP / GIF は EXIF / XMP を取得しない。
    - メタデータは `WICDecodeMetadataCacheOnDemand` で読み、壊れた EXIF / XMP があっても画素のデコードは成功させる。メタデータの警告は `warnings` として `main.cc` に返し、`note: <file>: ...` として出力・ログ記録する。
 3. **出力名の決定**
    - `temp_suffixes`（既定 `_DxO` / `_openWith`、ini で変更可）に一致する接尾辞を除去し、`元名 + suffix（既定 _jpegli） + .jpg` を生成。`元名.ARW_DxO` のように元の拡張子が残る場合も除去。
@@ -25,7 +25,7 @@
 4. **エンコード（`encode.cc`）**
    - libjpegli の C API を直接呼び出す。
    - 入力形式 `UINT8` / `UINT16`、サブサンプリング（444/440/422/420）、`quality` → 距離変換または `distance`、適応量子化、プログレッシブ段階、ハフマン最適化を設定。
-   - ICC があれば CICP 転送関数タグを調べて反映し、`jpegli_write_icc_profile`（APP2）で埋め込む。XMP は APP1（`http://ns.adobe.com/xap/1.0/\0` 29 バイト + XMP 本体、合計 65,533 バイトまで）を `jpegli_write_marker` で埋め込み、上限超過は警告してスキップする。EXIF は TIFF ヘッダーに加えて IFD0 の範囲と次 IFD ポインターまで検証し、問題があれば警告してスキップしてから `jpegli_write_marker`（APP1）で埋め込む。マーカー順は ICC → XMP → EXIF。
+   - ICC があれば CICP 転送関数タグを調べて反映し、`jpegli_write_icc_profile`（APP2）で埋め込む。XMP は APP1（`http://ns.adobe.com/xap/1.0/\0` 29 バイト + XMP 本体、合計 65,533 バイトまで）を `jpegli_write_marker` で埋め込み、Extended XMP セグメントがあれば続けて同じ APP1 で書き出す。上限超過時はまず `<?xpacket end...?>` 直前のパディング空白だけを削って収め（`note:` を出す）、それでも収まらない場合は警告してスキップする。EXIF は TIFF ヘッダーに加えて IFD0 の範囲と次 IFD ポインターまで検証し、問題があれば警告してスキップしてから `jpegli_write_marker`（APP1）で埋め込む。マーカー順は ICC → XMP（標準 + Extended）→ EXIF。
 5. **書き込みと後片付け（`ProcessFile`）**
    - 出力先フォルダが無ければ作成。GUID ベースのランダムな一時名を `CREATE_NEW` で作成し、書き込み・`FlushFileBuffers` 後に `MoveFileExW` で本番ファイルへ移動（原子的置き換え）。
    - `MoveFileExW` がアクセス拒否／共有違反／ロック違反で失敗した場合は 60ms 間隔で最大 4 回試行する（最大約 180ms。ウイルス対策・インデクサ・同期クライアント等の一時ロック対策）。

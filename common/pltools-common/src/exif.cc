@@ -652,17 +652,65 @@ void ParsePngItxtXmp(const uint8_t* data, size_t len, std::vector<uint8_t>* xmp,
 
 }  // namespace
 
-void ExtractMetadataFromJpegFile(const std::wstring& path,
-                                 std::vector<uint8_t>* exif,
-                                 std::vector<uint8_t>* xmp,
-                                 std::vector<std::string>* warnings) {
+bool FitXmpPacketByTrimmingPadding(std::vector<uint8_t>* xmp,
+                                   size_t max_bytes) {
+  if (!xmp) return false;
+  if (xmp->size() <= max_bytes) return true;
+  const uint8_t* d = xmp->data();
+  const size_t n = xmp->size();
+  auto is_space = [](uint8_t c) {
+    return c == ' ' || c == '\t' || c == '\r' || c == '\n';
+  };
+  size_t start = 0;
+  if (n >= 3 && d[0] == 0xEF && d[1] == 0xBB && d[2] == 0xBF) start = 3;
+  while (start < n && is_space(d[start])) ++start;
+  static const char kBegin[] = "<?xpacket begin";
+  const size_t begin_len = sizeof(kBegin) - 1;
+  if (start + begin_len > n || memcmp(d + start, kBegin, begin_len) != 0)
+    return false;
+
+  static const char kEnd[] = "<?xpacket end";
+  const size_t end_len = sizeof(kEnd) - 1;
+  size_t pi = n;
+  if (n >= end_len) {
+    for (size_t i = n - end_len + 1; i-- > 0;) {
+      if (memcmp(d + i, kEnd, end_len) == 0) {
+        pi = i;
+        break;
+      }
+    }
+  }
+  if (pi == n) return false;
+  size_t close = pi + end_len;
+  while (close + 1 < n && !(d[close] == '?' && d[close + 1] == '>')) ++close;
+  if (close + 1 >= n || d[close] != '?' || d[close + 1] != '>') return false;
+  for (size_t i = close + 2; i < n; ++i) {
+    if (!is_space(d[i])) return false;
+  }
+  size_t ws = pi;
+  while (ws > 0 && is_space(d[ws - 1])) --ws;
+  const size_t excess = n - max_bytes;
+  if (excess > pi - ws) return false;
+  xmp->erase(xmp->begin() + (ptrdiff_t)(pi - excess),
+             xmp->begin() + (ptrdiff_t)pi);
+  return xmp->size() <= max_bytes;
+}
+
+void ExtractMetadataFromJpegFile(
+    const std::wstring& path, std::vector<uint8_t>* exif,
+    std::vector<uint8_t>* xmp, std::vector<std::string>* warnings,
+    std::vector<std::vector<uint8_t>>* extended_xmp) {
   exif->clear();
   xmp->clear();
+  if (extended_xmp) extended_xmp->clear();
   std::vector<uint8_t> bytes;
   if (!ReadFilePrefix(path, kMetadataReadLimit, &bytes)) return;
   if (bytes.size() < 4 || bytes[0] != 0xFF || bytes[1] != 0xD8) return;
   size_t pos = 2;
   bool saw_extended_xmp = false;
+  bool extended_too_large = false;
+  size_t extended_bytes = 0;
+  std::vector<std::vector<uint8_t>> extended_segments;
   bool xmp_too_large = false;
   while (pos + 4 <= bytes.size()) {
     if (bytes[pos] != 0xFF) {
@@ -700,15 +748,42 @@ void ExtractMetadataFromJpegFile(const std::wstring& path,
                  memcmp(payload, kXmpExtensionNamespace,
                         kJpegExtXmpPrefixBytes) == 0) {
         saw_extended_xmp = true;
+        if (extended_xmp && !extended_too_large) {
+          if (plen > kMaxXmpBytes - extended_bytes) {
+            extended_too_large = true;
+            extended_segments.clear();
+          } else {
+            extended_segments.emplace_back(payload, payload + plen);
+            extended_bytes += plen;
+          }
+        }
       }
     }
     pos += len;
+  }
+  if (extended_xmp) {
+    if (saw_extended_xmp && !xmp->empty() && !extended_too_large) {
+      *extended_xmp = std::move(extended_segments);
+    } else {
+      extended_xmp->clear();
+    }
   }
   if (warnings) {
     if (xmp_too_large && xmp->empty()) {
       warnings->push_back("XMP data is too large; XMP was skipped");
     }
-    if (saw_extended_xmp) {
+    if (extended_xmp) {
+      if (saw_extended_xmp) {
+        if (xmp->empty()) {
+          warnings->push_back(
+              "Extended XMP was ignored because the main XMP packet is "
+              "missing; XMP was skipped");
+        } else if (extended_too_large) {
+          warnings->push_back(
+              "Extended XMP is too large; only the main XMP packet was kept");
+        }
+      }
+    } else if (saw_extended_xmp) {
       warnings->push_back(
           xmp->empty()
               ? "Extended XMP is not supported; XMP was skipped"

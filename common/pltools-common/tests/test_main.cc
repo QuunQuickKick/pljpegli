@@ -646,6 +646,128 @@ bool WriteSparseIfdAt(const std::wstring& path, uint64_t ifd_off, bool le) {
   return ok;
 }
 
+void TestXmpHelpers() {
+  using namespace pl;
+  const std::string head =
+      "<?xpacket begin=\"\xEF\xBB\xBF\" "
+      "id=\"W5M0MpCehiHzreSzNTczkc9d\"?><x:xmpmeta><rdf:RDF/>"
+      "</x:xmpmeta>";
+  const std::string tail = "<?xpacket end=\"w\"?>";
+  std::string packet = head + std::string(40, ' ') + tail;
+  std::vector<uint8_t> xmp(packet.begin(), packet.end());
+  const size_t orig = xmp.size();
+  const size_t limit = orig - 15;
+  CHECK(FitXmpPacketByTrimmingPadding(&xmp, limit));
+  CHECK(xmp.size() == limit);
+  CHECK(std::string(xmp.begin(), xmp.end()) ==
+        head + std::string(25, ' ') + tail);
+  CHECK(FitXmpPacketByTrimmingPadding(&xmp, limit));
+  CHECK(xmp.size() == limit);
+
+  // No packet wrapper: leave the data unchanged.
+  std::vector<uint8_t> raw = {'<', 'a', '/', '>', ' ', ' ', ' ', ' '};
+  const std::vector<uint8_t> raw_orig = raw;
+  CHECK(!FitXmpPacketByTrimmingPadding(&raw, 5));
+  CHECK(raw == raw_orig);
+
+  // Not enough padding to reach the requested size.
+  std::string p2 = head + "  " + tail;
+  std::vector<uint8_t> x2(p2.begin(), p2.end());
+  const size_t n2 = x2.size();
+  CHECK(!FitXmpPacketByTrimmingPadding(&x2, n2 - 5));
+  CHECK(x2.size() == n2);
+
+  auto app1 = [](const std::vector<uint8_t>& payload) {
+    std::vector<uint8_t> out = {0xFF, 0xE1};
+    const size_t len = payload.size() + 2;
+    out.push_back((uint8_t)(len >> 8));
+    out.push_back((uint8_t)len);
+    out.insert(out.end(), payload.begin(), payload.end());
+    return out;
+  };
+  const std::string xns = "http://ns.adobe.com/xap/1.0/";
+  const std::string extns = "http://ns.adobe.com/xmp/extension/";
+  const std::string main_xmp = "<x:xmpmeta/>";
+  std::vector<uint8_t> main_payload(xns.begin(), xns.end());
+  main_payload.push_back(0);
+  main_payload.insert(main_payload.end(), main_xmp.begin(), main_xmp.end());
+
+  auto ext_payload = [&](const std::string& guid, uint32_t full_len,
+                         uint32_t offset, const std::string& chunk) {
+    std::vector<uint8_t> p(extns.begin(), extns.end());
+    p.push_back(0);
+    p.insert(p.end(), guid.begin(), guid.end());
+    p.push_back((uint8_t)(full_len >> 24));
+    p.push_back((uint8_t)(full_len >> 16));
+    p.push_back((uint8_t)(full_len >> 8));
+    p.push_back((uint8_t)full_len);
+    p.push_back((uint8_t)(offset >> 24));
+    p.push_back((uint8_t)(offset >> 16));
+    p.push_back((uint8_t)(offset >> 8));
+    p.push_back((uint8_t)offset);
+    p.insert(p.end(), chunk.begin(), chunk.end());
+    return p;
+  };
+  const std::string guid(32, 'A');
+  const std::string part1 = "<rdf:Description rdf:about=\"\">";
+  const std::string part2 = "</rdf:Description>";
+  const uint32_t full_len = (uint32_t)(part1.size() + part2.size());
+  const std::vector<uint8_t> ext1 =
+      ext_payload(guid, full_len, 0, part1);
+  const std::vector<uint8_t> ext2 =
+      ext_payload(guid, full_len, (uint32_t)part1.size(), part2);
+
+  std::vector<uint8_t> jpeg = {0xFF, 0xD8};
+  auto add = [&](const std::vector<uint8_t>& seg) {
+    jpeg.insert(jpeg.end(), seg.begin(), seg.end());
+  };
+  add(app1(main_payload));
+  add(app1(ext1));
+  add(app1(ext2));
+  jpeg.insert(jpeg.end(), {0xFF, 0xD9});
+
+  TempDir dir;
+  const std::wstring path = dir.file(L"ext_xmp.jpg");
+  CHECK(WriteBytes(path, jpeg));
+  std::vector<uint8_t> out_exif, out_xmp;
+  std::vector<std::string> warnings;
+  std::vector<std::vector<uint8_t>> ext;
+  ExtractMetadataFromJpegFile(path, &out_exif, &out_xmp, &warnings, &ext);
+  CHECK(std::string(out_xmp.begin(), out_xmp.end()) == main_xmp);
+  CHECK(ext.size() == 2);
+  if (ext.size() == 2) {
+    CHECK(ext[0] == ext1);
+    CHECK(ext[1] == ext2);
+  }
+  CHECK(warnings.empty());
+
+  // Without the extended output argument the old warning is preserved.
+  std::vector<std::string> old_warnings;
+  ExtractMetadataFromJpegFile(path, &out_exif, &out_xmp, &old_warnings,
+                              nullptr);
+  CHECK(old_warnings.size() == 1);
+  if (!old_warnings.empty()) {
+    CHECK(old_warnings[0].find("Extended XMP is not supported") !=
+          std::string::npos);
+  }
+
+  // Extended segments without a main packet are not passed through.
+  std::vector<uint8_t> jpeg2 = {0xFF, 0xD8};
+  auto add2 = [&](const std::vector<uint8_t>& seg) {
+    jpeg2.insert(jpeg2.end(), seg.begin(), seg.end());
+  };
+  add2(app1(ext1));
+  jpeg2.insert(jpeg2.end(), {0xFF, 0xD9});
+  const std::wstring path2 = dir.file(L"ext_only.jpg");
+  CHECK(WriteBytes(path2, jpeg2));
+  std::vector<std::vector<uint8_t>> ext_only = {{1, 2, 3}};
+  std::vector<std::string> w2;
+  ExtractMetadataFromJpegFile(path2, &out_exif, &out_xmp, &w2, &ext_only);
+  CHECK(out_xmp.empty());
+  CHECK(ext_only.empty());
+  CHECK(!w2.empty());
+}
+
 void TestTiffExifExtraction() {
   using namespace pl;
   TempDir dir;
@@ -944,6 +1066,7 @@ int main() {
   TestPath();
   TestAtomicWrite();
   TestExifAndMetadata();
+  TestXmpHelpers();
   TestTiffExifExtraction();
   TestBatchReservations();
   TestWicHelpers();

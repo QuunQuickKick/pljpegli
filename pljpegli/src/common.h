@@ -30,6 +30,9 @@ struct DecodedImage {
   std::vector<uint8_t> icc;     // raw ICC profile bytes (may be empty)
   std::vector<uint8_t> exif;    // APP1 payload including "Exif\0\0" (may be empty)
   std::vector<uint8_t> xmp;     // raw XMP packet bytes (may be empty)
+  // Raw Extended XMP APP1 payloads from a JPEG input (namespace + GUID +
+  // length + offset + chunk). Written back verbatim after the main XMP marker.
+  std::vector<std::vector<uint8_t>> xmp_extended;
   std::wstring format;          // human readable, e.g. "TIFF 16-bit RGB"
 };
 

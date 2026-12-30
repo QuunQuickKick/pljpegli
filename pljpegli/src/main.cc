@@ -335,6 +335,11 @@ bool ProcessFile(IWICImagingFactory* factory, const std::wstring& input,
       img.exif.clear();
     }
   }
+  if (cfg.enc.keep_xmp && img.xmp.size() > pl::kMaxJpegXmpBytes &&
+      pl::FitXmpPacketByTrimmingPadding(&img.xmp, pl::kMaxJpegXmpBytes)) {
+    meta_warnings.push_back(
+        "XMP padding was trimmed to fit the JPEG APP1 segment");
+  }
   std::vector<uint8_t> jpeg;
   std::string eerr;
   if (!pl::EncodeJpegli(img, cfg.enc, &jpeg, &eerr, &meta_warnings)) {

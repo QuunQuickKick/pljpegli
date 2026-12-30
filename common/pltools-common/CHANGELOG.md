@@ -4,6 +4,22 @@
 共通コアの公開ヘッダーと振る舞いの変更は SemVer に従います。ツールは固定コミットを
 明示的に更新します。
 
+## 0.5.0 - 2026-12-30
+
+### 追加
+
+- `pl/exif.h` に `FitXmpPacketByTrimmingPadding()` を追加。XMP パケットが
+  上限を超える場合に、末尾の `<?xpacket end...?>` 直前のパディング空白だけを
+  削って収める。内容は変更しない。
+- `ExtractMetadataFromJpegFile()` に任意の `extended_xmp` 出力引数を追加。
+  JPEG の Extended XMP APP1 セグメントを生のペイロードのまま取得でき、
+  JPEG から JPEG へのバイトそのままの再格納に使える。省略時は従来どおり
+  Extended XMP を警告して無視する。
+
+### 変更
+
+- 上記の XMP 補助処理の単体テストを追加。
+
 ## 0.4.0 - 2026-12-30
 
 ### 追加

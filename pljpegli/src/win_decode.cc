@@ -252,7 +252,8 @@ bool DecodeImageWithWic(IWICImagingFactory* factory, const std::wstring& path,
   // EXIF (stored as a complete APP1 payload starting with "Exif\0\0") and XMP
   // (raw XMP packet bytes). BMP and GIF carry no EXIF/XMP metadata.
   if (container == Container::kJpeg) {
-    ExtractMetadataFromJpegFile(path, &out->exif, &out->xmp, warnings);
+    ExtractMetadataFromJpegFile(path, &out->exif, &out->xmp, warnings,
+                                &out->xmp_extended);
   } else if (container == Container::kPng) {
     ExtractMetadataFromPngFile(path, &out->exif, &out->xmp, warnings);
   } else if (container == Container::kTiff) {

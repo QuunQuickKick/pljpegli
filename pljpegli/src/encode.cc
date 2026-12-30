@@ -153,6 +153,12 @@ bool EncodeJpegli(const DecodedImage& img, const EncodeOptions& opt,
       payload.insert(payload.end(), img.xmp.begin(), img.xmp.end());
       jpegli_write_marker(&cinfo, JPEG_APP0 + 1, payload.data(),
                           (unsigned int)payload.size());
+      for (const auto& ext : img.xmp_extended) {
+        if (!ext.empty() && ext.size() <= 65533) {
+          jpegli_write_marker(&cinfo, JPEG_APP0 + 1, ext.data(),
+                              (unsigned int)ext.size());
+        }
+      }
     } else if (warnings) {
       char buf[160];
       snprintf(buf, sizeof(buf),
