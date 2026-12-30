@@ -815,10 +815,22 @@ def main():
     ext_jpg = os.path.join(xmpdir, "xmp_extended.jpg")
     shutil.copyfile(os.path.join(DATA, "photo_srgb.jpg"), ext_jpg)
     ext_ns = b"http://ns.adobe.com/xmp/extension/\x00"
+    ext_guid = b"0" * 32
+    ext_main = (
+        b'<?xpacket begin="\xef\xbb\xbf" id="W5M0MpCehiHzreSzNTczkc9d"?>'
+        b'<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF '
+        b'xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" '
+        b'xmlns:xmpNote="http://ns.adobe.com/xmp/note/">'
+        b'<rdf:Description rdf:about="" xmpNote:HasExtendedXMP="' +
+        ext_guid + b'"/></rdf:RDF></x:xmpmeta><?xpacket end="w"?>')
+    ext_main_payload = b"http://ns.adobe.com/xap/1.0/\x00" + ext_main
+    ext_main_seg = (b"\xff\xe1" +
+                    struct.pack(">H", len(ext_main_payload) + 2) +
+                    ext_main_payload)
     split = len(XMP) // 2
-    ext_payload1 = (ext_ns + b"0" * 32 +
+    ext_payload1 = (ext_ns + ext_guid +
                     struct.pack(">II", len(XMP), 0) + XMP[:split])
-    ext_payload2 = (ext_ns + b"0" * 32 +
+    ext_payload2 = (ext_ns + ext_guid +
                     struct.pack(">II", len(XMP), split) + XMP[split:])
     ext_seg1 = (b"\xff\xe1" + struct.pack(">H", len(ext_payload1) + 2) +
                 ext_payload1)
@@ -826,19 +838,21 @@ def main():
                 ext_payload2)
     jb = read_bytes(ext_jpg)
     with open(ext_jpg, "wb") as f:
-        f.write(jb[:2] + ext_seg1 + ext_seg2 + jb[2:])
+        # Put the second chunk before the first: the output must be sorted.
+        f.write(jb[:2] + ext_main_seg + ext_seg2 + ext_seg1 + jb[2:])
     rc, out, err = run(["-o", xmpdir, "--suffix", "_ext", ext_jpg])
     p = os.path.join(xmpdir, "xmp_extended_ext.jpg")
     check(rc == 0 and os.path.exists(p), f"Extended XMP JPEG: rc={rc} {err}")
     check("Extended XMP is not supported" not in out,
           f"Extended XMP should be passed through without warning: {out!r}")
     if os.path.exists(p):
-        check(jpeg_xmp(p) == XMP, "Extended XMP JPEG should keep the main XMP")
+        check(jpeg_xmp(p) == ext_main,
+              "Extended XMP JPEG should keep the main XMP")
         ext_out = [payload for marker, payload in jpeg_segments(p)
                    if marker == 0xE1 and payload.startswith(ext_ns)]
         check(ext_out == [ext_payload1, ext_payload2],
               "Extended XMP segments should be preserved byte-for-byte and "
-              "in order")
+              "in offset order")
         order = jpeg_app1_order(p)
         check(order[:3] == ["xmp", "xmp_ext", "xmp_ext"] and
               order[3:] == ["exif"],

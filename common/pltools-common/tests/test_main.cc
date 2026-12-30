@@ -688,16 +688,22 @@ void TestXmpHelpers() {
   };
   const std::string xns = "http://ns.adobe.com/xap/1.0/";
   const std::string extns = "http://ns.adobe.com/xmp/extension/";
-  const std::string main_xmp = "<x:xmpmeta/>";
+  const std::string guid(32, 'A');
+  const std::string main_xmp =
+      "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF "
+      "xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\" "
+      "xmlns:xmpNote=\"http://ns.adobe.com/xmp/note/\">"
+      "<rdf:Description rdf:about=\"\" xmpNote:HasExtendedXMP=\"" +
+      guid + "\"/></rdf:RDF></x:xmpmeta>";
   std::vector<uint8_t> main_payload(xns.begin(), xns.end());
   main_payload.push_back(0);
   main_payload.insert(main_payload.end(), main_xmp.begin(), main_xmp.end());
 
-  auto ext_payload = [&](const std::string& guid, uint32_t full_len,
+  auto ext_payload = [&](const std::string& g, uint32_t full_len,
                          uint32_t offset, const std::string& chunk) {
     std::vector<uint8_t> p(extns.begin(), extns.end());
     p.push_back(0);
-    p.insert(p.end(), guid.begin(), guid.end());
+    p.insert(p.end(), g.begin(), g.end());
     p.push_back((uint8_t)(full_len >> 24));
     p.push_back((uint8_t)(full_len >> 16));
     p.push_back((uint8_t)(full_len >> 8));
@@ -709,7 +715,6 @@ void TestXmpHelpers() {
     p.insert(p.end(), chunk.begin(), chunk.end());
     return p;
   };
-  const std::string guid(32, 'A');
   const std::string part1 = "<rdf:Description rdf:about=\"\">";
   const std::string part2 = "</rdf:Description>";
   const uint32_t full_len = (uint32_t)(part1.size() + part2.size());
@@ -723,8 +728,8 @@ void TestXmpHelpers() {
     jpeg.insert(jpeg.end(), seg.begin(), seg.end());
   };
   add(app1(main_payload));
+  add(app1(ext2));  // out of order on purpose: extraction sorts by offset
   add(app1(ext1));
-  add(app1(ext2));
   jpeg.insert(jpeg.end(), {0xFF, 0xD9});
 
   TempDir dir;
@@ -741,6 +746,33 @@ void TestXmpHelpers() {
     CHECK(ext[1] == ext2);
   }
   CHECK(warnings.empty());
+
+  // Main XMP without xmpNote:HasExtendedXMP: segments are not passed through.
+  const std::string bad_main = "<x:xmpmeta/>";
+  std::vector<uint8_t> bad_main_payload(xns.begin(), xns.end());
+  bad_main_payload.push_back(0);
+  bad_main_payload.insert(bad_main_payload.end(), bad_main.begin(),
+                          bad_main.end());
+  std::vector<uint8_t> jpeg_inconsistent = {0xFF, 0xD8};
+  auto add_inc = [&](const std::vector<uint8_t>& seg) {
+    jpeg_inconsistent.insert(jpeg_inconsistent.end(), seg.begin(), seg.end());
+  };
+  add_inc(app1(bad_main_payload));
+  add_inc(app1(ext1));
+  add_inc(app1(ext2));
+  jpeg_inconsistent.insert(jpeg_inconsistent.end(), {0xFF, 0xD9});
+  const std::wstring path_inc = dir.file(L"ext_inconsistent.jpg");
+  CHECK(WriteBytes(path_inc, jpeg_inconsistent));
+  std::vector<std::vector<uint8_t>> ext_inc = {{9, 9}};
+  std::vector<std::string> w_inc;
+  ExtractMetadataFromJpegFile(path_inc, &out_exif, &out_xmp, &w_inc,
+                              &ext_inc);
+  CHECK(std::string(out_xmp.begin(), out_xmp.end()) == bad_main);
+  CHECK(ext_inc.empty());
+  CHECK(w_inc.size() == 1);
+  if (!w_inc.empty()) {
+    CHECK(w_inc[0].find("Extended XMP is inconsistent") != std::string::npos);
+  }
 
   // Without the extended output argument the old warning is preserved.
   std::vector<std::string> old_warnings;

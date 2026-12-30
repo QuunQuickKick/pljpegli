@@ -668,6 +668,64 @@ void ParsePngItxtXmp(const uint8_t* data, size_t len, std::vector<uint8_t>* xmp,
   if (xmp->empty()) xmp->assign(data + idx, data + idx + text_len);
 }
 
+constexpr size_t kExtXmpHeaderBytes = kJpegExtXmpPrefixBytes + 32 + 4 + 4;
+
+struct ExtendedXmpSegment {
+  std::string guid;  // normalized to upper-case ASCII hex
+  uint32_t full_len = 0;
+  uint32_t offset = 0;
+  size_t chunk_len = 0;
+  std::vector<uint8_t> payload;
+};
+
+bool ParseExtendedXmpSegment(const uint8_t* payload, size_t plen,
+                             ExtendedXmpSegment* out) {
+  if (plen < kExtXmpHeaderBytes) return false;
+  const uint8_t* g = payload + kJpegExtXmpPrefixBytes;
+  std::string guid;
+  guid.reserve(32);
+  for (size_t i = 0; i < 32; ++i) {
+    uint8_t c = g[i];
+    if (c >= 'a' && c <= 'f') c = (uint8_t)(c - 'a' + 'A');
+    if (!((c >= '0' && c <= '9') || (c >= 'A' && c <= 'F'))) return false;
+    guid.push_back((char)c);
+  }
+  const uint8_t* p = payload + kJpegExtXmpPrefixBytes + 32;
+  const uint32_t full_len = ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) |
+                            ((uint32_t)p[2] << 8) | (uint32_t)p[3];
+  const uint32_t offset = ((uint32_t)p[4] << 24) | ((uint32_t)p[5] << 16) |
+                          ((uint32_t)p[6] << 8) | (uint32_t)p[7];
+  const size_t chunk_len = plen - kExtXmpHeaderBytes;
+  if (full_len == 0 || chunk_len == 0) return false;
+  if ((uint64_t)offset + chunk_len > full_len) return false;
+  out->guid = std::move(guid);
+  out->full_len = full_len;
+  out->offset = offset;
+  out->chunk_len = chunk_len;
+  out->payload.assign(payload, payload + plen);
+  return true;
+}
+
+bool ContainsAsciiNoCase(const std::vector<uint8_t>& data, const char* needle,
+                         size_t n) {
+  if (n == 0 || data.size() < n) return false;
+  for (size_t i = 0; i + n <= data.size(); ++i) {
+    bool ok = true;
+    for (size_t j = 0; j < n; ++j) {
+      uint8_t a = data[i + j];
+      uint8_t b = (uint8_t)needle[j];
+      if (a >= 'A' && a <= 'Z') a = (uint8_t)(a - 'A' + 'a');
+      if (b >= 'A' && b <= 'Z') b = (uint8_t)(b - 'A' + 'a');
+      if (a != b) {
+        ok = false;
+        break;
+      }
+    }
+    if (ok) return true;
+  }
+  return false;
+}
+
 }  // namespace
 
 bool FitXmpPacketByTrimmingPadding(std::vector<uint8_t>* xmp,
@@ -779,11 +837,60 @@ void ExtractMetadataFromJpegFile(
     }
     pos += len;
   }
+  bool extended_malformed = false;
+  bool extended_inconsistent = false;
   if (extended_xmp) {
+    extended_xmp->clear();
     if (saw_extended_xmp && !xmp->empty() && !extended_too_large) {
-      *extended_xmp = std::move(extended_segments);
-    } else {
-      extended_xmp->clear();
+      std::vector<ExtendedXmpSegment> segs;
+      segs.reserve(extended_segments.size());
+      bool ok = !extended_segments.empty();
+      for (const auto& raw : extended_segments) {
+        ExtendedXmpSegment seg;
+        if (!ParseExtendedXmpSegment(raw.data(), raw.size(), &seg)) {
+          ok = false;
+          break;
+        }
+        segs.push_back(std::move(seg));
+      }
+      if (!ok) {
+        extended_malformed = true;
+      } else {
+        const std::string guid = segs[0].guid;
+        const uint32_t full_len = segs[0].full_len;
+        for (const auto& s : segs) {
+          if (s.guid != guid || s.full_len != full_len) {
+            extended_inconsistent = true;
+            break;
+          }
+        }
+        if (!extended_inconsistent) {
+          std::sort(segs.begin(), segs.end(),
+                    [](const ExtendedXmpSegment& a,
+                       const ExtendedXmpSegment& b) {
+                      return a.offset < b.offset;
+                    });
+          uint64_t covered = 0;
+          for (const auto& s : segs) {
+            if (s.offset != covered) {
+              extended_inconsistent = true;
+              break;
+            }
+            covered += s.chunk_len;
+          }
+          if (covered != full_len) extended_inconsistent = true;
+        }
+        if (!extended_inconsistent &&
+            (!ContainsAsciiNoCase(*xmp, "HasExtendedXMP", 14) ||
+             !ContainsAsciiNoCase(*xmp, guid.c_str(), guid.size()))) {
+          extended_inconsistent = true;
+        }
+        if (!extended_inconsistent) {
+          extended_xmp->reserve(segs.size());
+          for (auto& s : segs)
+            extended_xmp->push_back(std::move(s.payload));
+        }
+      }
     }
   }
   if (warnings) {
@@ -799,6 +906,14 @@ void ExtractMetadataFromJpegFile(
         } else if (extended_too_large) {
           warnings->push_back(
               "Extended XMP is too large; only the main XMP packet was kept");
+        } else if (extended_malformed) {
+          warnings->push_back(
+              "Extended XMP segments are malformed; only the main XMP packet "
+              "was kept");
+        } else if (extended_inconsistent) {
+          warnings->push_back(
+              "Extended XMP is inconsistent with the main XMP packet; only "
+              "the main XMP packet was kept");
         }
       }
     } else if (saw_extended_xmp) {

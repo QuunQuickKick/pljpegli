@@ -67,7 +67,9 @@ bool FitXmpPacketByTrimmingPadding(std::vector<uint8_t>* xmp,
 // XMP packet bytes. Extended XMP segments are detected and reported through
 // `warnings` when `extended_xmp` is null. When `extended_xmp` is non-null and
 // a standard XMP packet is present, it receives the raw APP1 payloads of the
-// Extended XMP segments (for byte-preserving JPEG-to-JPEG passthrough).
+// Extended XMP segments in offset order after validating their GUID, length,
+// offset coverage and the standard packet's HasExtendedXMP property (for
+// byte-preserving JPEG-to-JPEG passthrough).
 void ExtractMetadataFromJpegFile(
     const std::wstring& path, std::vector<uint8_t>* exif,
     std::vector<uint8_t>* xmp, std::vector<std::string>* warnings,

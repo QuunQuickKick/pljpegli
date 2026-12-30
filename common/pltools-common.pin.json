@@ -1,8 +1,8 @@
 {
     "schema":  1,
     "project":  "pltools-common",
-    "version":  "0.8.0",
-    "commit":  "c9d16bcdd81fab9d19209653bcf27d5ec046378f",
+    "version":  "0.9.0",
+    "commit":  "abda5d110a10c0e3049a9523f0b4bc70e9c448df",
     "repository":  "https://github.com/QuunQuickKick/plcommon.git",
     "files":  [
                   {
@@ -15,7 +15,7 @@
                   },
                   {
                       "path":  "CHANGELOG.md",
-                      "sha256":  "05931a5787274d7cff6a8a7c8278c4603d646d3b66a181c08fb33a5777d1b30f"
+                      "sha256":  "9fd624910419d798f306c325ab74c654dbc1006a1a8e40df59581fdf828e15de"
                   },
                   {
                       "path":  "CMakeLists.txt",
@@ -39,7 +39,7 @@
                   },
                   {
                       "path":  "include/pl/exif.h",
-                      "sha256":  "40c20fb1e5005fb9bd379c0da0ce835251d319bd66656b554fc5fd78e07d7796"
+                      "sha256":  "6ff9d318e27d6a3145212aadadc03447876b78a1324fa5b45cfda307f76aa64b"
                   },
                   {
                       "path":  "include/pl/file_io.h",
@@ -91,7 +91,7 @@
                   },
                   {
                       "path":  "src/exif.cc",
-                      "sha256":  "32bad4e92f0d371884d8a90b65615d9ef0d100fa49ad148fb22d6d609d28cd6a"
+                      "sha256":  "7cf742f3c43045b90d71ac0184146bf89a706f4484d46509be99b89d77a2c66d"
                   },
                   {
                       "path":  "src/file_io.cc",
@@ -135,7 +135,7 @@
                   },
                   {
                       "path":  "tests/test_main.cc",
-                      "sha256":  "8da8fdaed5073da9b3b3e4327dfa27c301b390b20350c7064f4a19bd7c9b666b"
+                      "sha256":  "498941f4e86c1850c20eb578a7b8d0def3b9a57435e6383c921245143f9070f1"
                   },
                   {
                       "path":  "tests/test-import-scripts.ps1",
@@ -151,7 +151,7 @@
                   },
                   {
                       "path":  "VERSION",
-                      "sha256":  "a66780da23103beaf12432b418508966b31a2a3a787f9468a5b6cdaa8667c1ef"
+                      "sha256":  "9d8c94f1ad3ea96b1e2ac4914fda4cb93c76b4a3e0d8cc6dd8976d6c0b227d15"
                   }
               ]
 }
