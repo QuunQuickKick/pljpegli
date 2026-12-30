@@ -34,8 +34,6 @@ constexpr uint16_t kTypeSrational = 10;
 // 65533 bytes, so no useful single entry can be larger than this. Bounding it
 // early prevents a malicious TIFF from making us allocate huge buffers.
 constexpr size_t kMaxEntryBytes = 60000;
-// Maximum EXIF APP1 payload (including the "Exif\0\0" prefix).
-constexpr size_t kMaxApp1Payload = 65533;
 // JPEG/PNG headers (EXIF/ICC/XMP) are scanned from at most this many bytes.
 constexpr size_t kMetadataReadLimit = 64ull << 20;
 
@@ -995,6 +993,7 @@ void ExtractMetadataFromPngFile(const std::wstring& path,
   size_t pos = 8;
   bool compressed_invalid = false;
   bool xmp_too_large = false;
+  bool exif_too_large = false;
   while (pos + 12 <= bytes.size()) {
     const uint32_t len = ((uint32_t)bytes[pos] << 24) |
                          ((uint32_t)bytes[pos + 1] << 16) |
@@ -1010,10 +1009,15 @@ void ExtractMetadataFromPngFile(const std::wstring& path,
           p += 6;
           n -= 6;
         }
-        // Larger payloads cannot be embedded in a single APP1 marker.
-        if (n >= 8 && n + 6 <= kMaxApp1Payload) {
-          exif->insert(exif->end(), {'E', 'x', 'i', 'f', 0, 0});
-          exif->insert(exif->end(), p, p + n);
+        // Keep larger payloads for formats that can carry them; JPEG callers
+        // still enforce the APP1 marker limit.
+        if (n >= 8) {
+          if (n + 6 <= kMaxExifBytes) {
+            exif->insert(exif->end(), {'E', 'x', 'i', 'f', 0, 0});
+            exif->insert(exif->end(), p, p + n);
+          } else {
+            exif_too_large = true;
+          }
         }
       }
     } else if (memcmp(type, "iTXt", 4) == 0) {
@@ -1031,12 +1035,17 @@ void ExtractMetadataFromPngFile(const std::wstring& path,
     }
     pos += 12 + (size_t)len;
   }
-  if (warnings && xmp->empty()) {
-    if (xmp_too_large) {
-      warnings->push_back("XMP data is too large; XMP was skipped");
-    } else if (compressed_invalid) {
-      warnings->push_back(
-          "compressed PNG text XMP is corrupted; XMP was skipped");
+  if (warnings) {
+    if (exif_too_large && exif->empty()) {
+      warnings->push_back("PNG eXIf is too large; EXIF was skipped");
+    }
+    if (xmp->empty()) {
+      if (xmp_too_large) {
+        warnings->push_back("XMP data is too large; XMP was skipped");
+      } else if (compressed_invalid) {
+        warnings->push_back(
+            "compressed PNG text XMP is corrupted; XMP was skipped");
+      }
     }
   }
 }

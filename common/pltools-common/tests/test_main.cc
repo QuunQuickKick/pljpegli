@@ -946,6 +946,29 @@ void TestPngCompressedXmp() {
   CHECK(std::string(xmp.begin(), xmp.end()) ==
         std::string(300, 'A') + std::string(300, 'B'));
   CHECK(warnings.empty());
+
+  // eXIf larger than one JPEG APP1 segment is kept for formats that can
+  // carry it (the JPEG front-end enforces its own 65,533-byte limit).
+  std::vector<uint8_t> big_exif = {'I', 'I', 42, 0, 8, 0, 0, 0};
+  big_exif.resize(70010, 0x5A);
+  std::vector<uint8_t> p8 = {137, 80, 78, 71, 13, 10, 26, 10};
+  const std::vector<uint8_t> ihdr8(13, 0);
+  auto h8 = chunk("IHDR", ihdr8);
+  auto e8 = chunk("eXIf", big_exif);
+  auto i8 = chunk("IEND", {});
+  p8.insert(p8.end(), h8.begin(), h8.end());
+  p8.insert(p8.end(), e8.begin(), e8.end());
+  p8.insert(p8.end(), i8.begin(), i8.end());
+  const std::wstring path8 = dir.file(L"large_exif.png");
+  CHECK(WriteBytes(path8, p8));
+  exif.clear();
+  xmp.clear();
+  warnings.clear();
+  ExtractMetadataFromPngFile(path8, &exif, &xmp, &warnings);
+  CHECK(exif.size() == big_exif.size() + 6);
+  CHECK(std::memcmp(exif.data(), "Exif\0\0", 6) == 0);
+  CHECK(std::memcmp(exif.data() + 6, big_exif.data(), big_exif.size()) == 0);
+  CHECK(warnings.empty());
 }
 
 void TestTiffExifExtraction() {
