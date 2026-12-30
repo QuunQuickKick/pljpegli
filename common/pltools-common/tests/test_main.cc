@@ -930,6 +930,22 @@ void TestPngCompressedXmp() {
   ExtractMetadataFromPngFile(p6, &exif, &xmp, &warnings);
   CHECK(std::string(xmp.begin(), xmp.end()) == expect_fixed);
   CHECK(warnings.empty());
+
+  // Fixed Huffman block followed by an empty stored block and another block:
+  // verifies that byte-aligning for the stored block rewinds buffered bytes.
+  const std::vector<uint8_t> mixed_zlib = {
+      0x78, 0xDA, 0x72, 0x74, 0x1C, 0x05, 0xC4, 0x02, 0x00, 0x00, 0x00, 0x00,
+      0xFF, 0xFF, 0x73, 0x1A, 0x05, 0x44, 0x03, 0x00, 0x90, 0x7F, 0x99, 0x85};
+  std::vector<uint8_t> mixed_body = {0};
+  mixed_body.insert(mixed_body.end(), mixed_zlib.begin(), mixed_zlib.end());
+  const std::wstring p7 = dir.file(L"ztxt_mixed.png");
+  CHECK(WriteBytes(p7, make_text_png("zTXt", mixed_body)));
+  xmp.clear();
+  warnings.clear();
+  ExtractMetadataFromPngFile(p7, &exif, &xmp, &warnings);
+  CHECK(std::string(xmp.begin(), xmp.end()) ==
+        std::string(300, 'A') + std::string(300, 'B'));
+  CHECK(warnings.empty());
 }
 
 void TestTiffExifExtraction() {

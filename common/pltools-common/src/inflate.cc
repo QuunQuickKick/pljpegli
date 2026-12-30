@@ -50,9 +50,16 @@ class BitReader {
   }
 
   // Discards the remaining bits of the current byte after a stored block
-  // header. Bytes are loaded one at a time by Ensure/Read, so next_ already
-  // points at the first unread byte.
+  // header. Huffman decoding may have prefetched whole bytes into the bit
+  // buffer, so rewind them before returning to byte-aligned input.
   void AlignToByte() {
+    const int pad = bit_count_ & 7;
+    if (pad) {
+      bits_ >>= pad;
+      bit_count_ -= pad;
+    }
+    const size_t whole_bytes = (size_t)(bit_count_ / 8);
+    if (whole_bytes <= next_) next_ -= whole_bytes;
     bits_ = 0;
     bit_count_ = 0;
   }
@@ -214,7 +221,7 @@ bool BuildDynamicTables(BitReader* br, HuffTable* lit, HuffTable* dist) {
     if (!DecodeSymbol(br, cl, &sym)) return false;
     if (sym <= 15) {
       lengths[(size_t)i++] = sym;
-      if (sym != 0) prev = sym;
+      prev = sym;
     } else if (sym == 16) {
       if (i == 0) return false;
       uint32_t extra = 0;
@@ -286,7 +293,8 @@ ZlibStatus InflateBlockHuffman(BitReader* br, const HuffTable& lit,
       return ZlibStatus::kMalformed;
     if (length > max_output - out->size()) return ZlibStatus::kTooLarge;
     for (size_t i = 0; i < length; ++i) {
-      out->push_back((*out)[out->size() - distance]);
+      const uint8_t b = (*out)[out->size() - distance];
+      out->push_back(b);
     }
   }
 }

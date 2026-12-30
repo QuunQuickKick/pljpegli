@@ -260,25 +260,21 @@ bool ExtractIptcFromTiffFile(const std::wstring& path,
     if (too_large) AddWarning(warnings, "IPTC data is too large; IPTC was skipped");
     return false;
   }
-  if (too_large) {
-    AddWarning(warnings, "IPTC data is too large; IPTC was skipped");
-    return false;
-  }
   bool malformed = false;
   for (const TiffTagValue& v : t34377) {
     const IrbStatus st = ParsePhotoshopIrb(v.data, iptc);
     if (st == IrbStatus::kFound) return true;
-    if (st == IrbStatus::kTooLarge) {
-      AddWarning(warnings, "IPTC data is too large; IPTC was skipped");
-      return false;
-    }
+    if (st == IrbStatus::kTooLarge) too_large = true;
     if (st == IrbStatus::kMalformed) malformed = true;
   }
   for (const TiffTagValue& v : t33723) {
     if (ParseTiffIptcTag(v.type, v.data, iptc)) return true;
   }
-  if (malformed)
+  if (too_large) {
+    AddWarning(warnings, "IPTC data is too large; IPTC was skipped");
+  } else if (malformed) {
     AddWarning(warnings, "Photoshop IRB is malformed; IPTC was skipped");
+  }
   return false;
 }
 
