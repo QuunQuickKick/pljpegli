@@ -35,6 +35,7 @@
 #include "pl/atomic_write.h"
 #include "pl/console.h"
 #include "pl/exif.h"
+#include "pl/iptc.h"
 #include "pl/job.h"
 #include "pl/path.h"
 #include "pl/progress_window.h"
@@ -125,6 +126,7 @@ void PrintHelp(Output* out) {
       L"      --no-exif          Do not copy EXIF metadata\r\n"
       L"      --no-icc           Do not embed the ICC profile\r\n"
       L"      --no-xmp           Do not copy XMP metadata\r\n"
+      L"      --no-iptc          Do not copy IPTC metadata\r\n"
       L"\r\n"
       L"Output options:\r\n"
       L"  -o, --out DIR          Output directory (default: same folder as INPUT)\r\n"
@@ -230,6 +232,9 @@ bool LoadIni(const std::wstring& path, Config* cfg,
     } else if (key == L"keep_xmp") {
       if (pl::ParseBool(value, &b)) cfg->enc.keep_xmp = b;
       else warnings->push_back(L"invalid boolean value for keep_xmp: " + value);
+    } else if (key == L"keep_iptc") {
+      if (pl::ParseBool(value, &b)) cfg->enc.keep_iptc = b;
+      else warnings->push_back(L"invalid boolean value for keep_iptc: " + value);
     } else if (key == L"overwrite") {
       if (pl::ParseBool(value, &b)) cfg->overwrite = b;
       else warnings->push_back(L"invalid boolean value for overwrite: " + value);
@@ -340,6 +345,14 @@ bool ProcessFile(IWICImagingFactory* factory, const std::wstring& input,
     meta_warnings.push_back(
         "XMP padding was trimmed to fit the JPEG APP1 segment");
   }
+  if (cfg.enc.keep_iptc && !img.iptc.empty()) {
+    std::vector<uint8_t> payload;
+    if (!pl::BuildIptcPhotoshopApp13Payload(img.iptc, &payload)) {
+      meta_warnings.push_back(
+          "IPTC data is too large for a JPEG APP13 segment; IPTC was skipped");
+      img.iptc.clear();
+    }
+  }
   std::vector<uint8_t> jpeg;
   std::string eerr;
   if (!pl::EncodeJpegli(img, cfg.enc, &jpeg, &eerr, &meta_warnings)) {
@@ -425,6 +438,8 @@ bool ProcessFile(IWICImagingFactory* factory, const std::wstring& input,
             img.xmp.size() <= pl::kMaxJpegXmpBytes)
                ? L"yes"
                : L"no";
+    msg += L" | IPTC ";
+    msg += (cfg.enc.keep_iptc && !img.iptc.empty()) ? L"yes" : L"no";
     swprintf(tail, 128, L" | %.2fs", secs);
     msg += tail;
     if (temp_deleted) msg += L" | temp removed";
@@ -452,6 +467,7 @@ struct CliOverrides {
   bool no_exif = false;
   bool no_icc = false;
   bool no_xmp = false;
+  bool no_iptc = false;
   bool has_outdir = false;
   std::wstring outdir;
   bool has_suffix = false;
@@ -553,6 +569,8 @@ int Run(int argc, wchar_t** argv) {
       ov.no_icc = true;
     } else if (a == L"--no-xmp") {
       ov.no_xmp = true;
+    } else if (a == L"--no-iptc") {
+      ov.no_iptc = true;
     } else if (a == L"-o" || a == L"--out") {
       if (need_value(&i, a, &value)) {
         std::wstring expanded = ExpandEnv(value);
@@ -636,6 +654,7 @@ int Run(int argc, wchar_t** argv) {
   if (ov.no_exif) cfg.enc.keep_exif = false;
   if (ov.no_icc) cfg.enc.keep_icc = false;
   if (ov.no_xmp) cfg.enc.keep_xmp = false;
+  if (ov.no_iptc) cfg.enc.keep_iptc = false;
   if (ov.has_outdir) cfg.outdir = ov.outdir;
   if (ov.has_suffix) cfg.suffix = ov.suffix;
   for (const auto& s : ov.extra_temp_suffixes) {
@@ -728,6 +747,8 @@ int Run(int argc, wchar_t** argv) {
     header += cfg.enc.keep_icc ? L"on" : L"off";
     header += L" | xmp ";
     header += cfg.enc.keep_xmp ? L"on" : L"off";
+    header += L" | iptc ";
+    header += cfg.enc.keep_iptc ? L"on" : L"off";
     if (!cfg.outdir.empty()) header += L" | outdir " + cfg.outdir;
     if (cfg.verbose) {
       header += L" | temp suffixes ";

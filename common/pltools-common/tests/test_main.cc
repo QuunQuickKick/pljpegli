@@ -13,6 +13,7 @@
 #include "pl/atomic_write.h"
 #include "pl/exif.h"
 #include "pl/file_io.h"
+#include "pl/iptc.h"
 #include "pl/job.h"
 #include "pl/path.h"
 #include "pl/text.h"
@@ -1064,6 +1065,114 @@ void TestTiffExifExtraction() {
   }
 }
 
+void TestIptcHelpers() {
+  using namespace pl;
+  TempDir dir;
+  const std::vector<uint8_t> iptc = {
+      0x1C, 0x02, 0x05, 0x00, 0x05, 'H',  'e',  'l',  'l',
+      'o',  0x1C, 0x02, 0x78, 0x00, 0x03, 'a',  'b',  'c'};
+
+  std::vector<uint8_t> payload;
+  CHECK(BuildIptcPhotoshopApp13Payload(iptc, &payload));
+  CHECK(payload.size() > 14 && payload.size() <= kMaxApp13Payload);
+  CHECK(std::memcmp(payload.data(), "Photoshop 3.0", 14) == 0);
+  CHECK(std::memcmp(payload.data() + 14, "8BIM", 4) == 0);
+
+  // Builder -> JPEG APP13 -> extractor round trip.
+  auto app13 = [](const std::vector<uint8_t>& p) {
+    std::vector<uint8_t> out = {0xFF, 0xED};
+    const size_t len = p.size() + 2;
+    out.push_back((uint8_t)(len >> 8));
+    out.push_back((uint8_t)len);
+    out.insert(out.end(), p.begin(), p.end());
+    return out;
+  };
+  std::vector<uint8_t> jpeg = {0xFF, 0xD8};
+  auto seg = app13(payload);
+  jpeg.insert(jpeg.end(), seg.begin(), seg.end());
+  jpeg.insert(jpeg.end(), {0xFF, 0xD9});
+  const std::wstring jpg = dir.file(L"iptc.jpg");
+  CHECK(WriteBytes(jpg, jpeg));
+  std::vector<uint8_t> out;
+  std::vector<std::string> warnings;
+  CHECK(ExtractIptcFromJpegFile(jpg, &out, &warnings));
+  CHECK(out == iptc);
+  CHECK(warnings.empty());
+
+  // Malformed Photoshop IRB is reported, not returned.
+  std::vector<uint8_t> bad_payload = payload;
+  bad_payload[14] = 'X';
+  std::vector<uint8_t> bad_jpeg = {0xFF, 0xD8};
+  auto bad_seg = app13(bad_payload);
+  bad_jpeg.insert(bad_jpeg.end(), bad_seg.begin(), bad_seg.end());
+  bad_jpeg.insert(bad_jpeg.end(), {0xFF, 0xD9});
+  const std::wstring bad_jpg = dir.file(L"iptc_bad.jpg");
+  CHECK(WriteBytes(bad_jpg, bad_jpeg));
+  out.clear();
+  warnings.clear();
+  CHECK(!ExtractIptcFromJpegFile(bad_jpg, &out, &warnings));
+  CHECK(out.empty());
+  CHECK(!warnings.empty());
+  if (!warnings.empty()) {
+    CHECK(warnings[0].find("Photoshop IRB is malformed") != std::string::npos);
+  }
+
+  // TIFF tag 33723 as UNDEFINED, raw LONG bytes and byte-swapped LONGs.
+  std::vector<uint8_t> padded = iptc;
+  while (padded.size() % 4 != 0) padded.push_back(0);
+  std::vector<uint8_t> swapped = padded;
+  for (size_t i = 0; i < swapped.size(); i += 4) {
+    std::swap(swapped[i], swapped[i + 3]);
+    std::swap(swapped[i + 1], swapped[i + 2]);
+  }
+  auto make_tiff = [&](std::vector<TestTiffEntry> ifd0, bool little) {
+    return BuildSyntheticTiff(little, std::move(ifd0), {}, {}, {}, false);
+  };
+  const std::wstring t1 = dir.file(L"iptc33723_undef.tif");
+  CHECK(WriteBytes(t1, make_tiff(
+                           {TestEntry(33723, 7, (uint32_t)iptc.size(), iptc)},
+                           true)));
+  out.clear();
+  warnings.clear();
+  CHECK(ExtractIptcFromTiffFile(t1, &out, &warnings));
+  CHECK(out == iptc);
+  CHECK(warnings.empty());
+
+  const std::wstring t2 = dir.file(L"iptc33723_long.tif");
+  CHECK(WriteBytes(t2, make_tiff(
+                           {TestEntry(33723, 4, (uint32_t)(padded.size() / 4),
+                                      padded)},
+                           false)));
+  out.clear();
+  CHECK(ExtractIptcFromTiffFile(t2, &out, nullptr));
+  CHECK(out == padded);
+
+  const std::wstring t3 = dir.file(L"iptc33723_long_swapped.tif");
+  CHECK(WriteBytes(t3, make_tiff(
+                           {TestEntry(33723, 4, (uint32_t)(padded.size() / 4),
+                                      swapped)},
+                           true)));
+  out.clear();
+  CHECK(ExtractIptcFromTiffFile(t3, &out, nullptr));
+  CHECK(out == padded);
+
+  // TIFF Photoshop image resources (tag 34377).
+  std::vector<uint8_t> irb(payload.begin() + 14, payload.end());
+  const std::wstring t4 = dir.file(L"iptc34377.tif");
+  CHECK(WriteBytes(t4, make_tiff(
+                           {TestEntry(34377, 7, (uint32_t)irb.size(), irb)},
+                           true)));
+  out.clear();
+  CHECK(ExtractIptcFromTiffFile(t4, &out, nullptr));
+  CHECK(out == iptc);
+
+  // Too large for one APP13 segment.
+  std::vector<uint8_t> huge(kMaxApp13Payload, 0x41);
+  std::vector<uint8_t> huge_payload;
+  CHECK(!BuildIptcPhotoshopApp13Payload(huge, &huge_payload));
+  CHECK(huge_payload.empty());
+}
+
 void TestBatchReservations() {
   TempDir dir;
   const std::wstring input = dir.file(L"input.tif");
@@ -1164,6 +1273,7 @@ int main() {
   TestXmpHelpers();
   TestPngCompressedXmp();
   TestTiffExifExtraction();
+  TestIptcHelpers();
   TestBatchReservations();
   TestWicHelpers();
   if (g_failures != 0) {

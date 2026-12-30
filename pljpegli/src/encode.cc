@@ -8,6 +8,7 @@
 #include <cstring>
 
 #include "lib/jpegli/encode.h"
+#include "pl/iptc.h"
 
 namespace pl {
 namespace {
@@ -171,6 +172,16 @@ bool EncodeJpegli(const DecodedImage& img, const EncodeOptions& opt,
   if (opt.keep_exif && img.exif.size() >= 6 && img.exif.size() <= 65533) {
     jpegli_write_marker(&cinfo, JPEG_APP0 + 1, img.exif.data(),
                         (unsigned int)img.exif.size());
+  }
+  if (opt.keep_iptc && !img.iptc.empty()) {
+    std::vector<uint8_t> payload;
+    if (BuildIptcPhotoshopApp13Payload(img.iptc, &payload)) {
+      jpegli_write_marker(&cinfo, JPEG_APP0 + 13, payload.data(),
+                          (unsigned int)payload.size());
+    } else if (warnings) {
+      warnings->push_back(
+          "IPTC data is too large for a JPEG APP13 segment; IPTC was skipped");
+    }
   }
 
   for (uint32_t y = 0; y < img.height; ++y) {

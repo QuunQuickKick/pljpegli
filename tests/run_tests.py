@@ -876,6 +876,73 @@ def main():
         check("XMP yes" in out and "too large" not in out,
               f"padded XMP should be embedded: {out!r}")
 
+    # (d3) IPTC metadata (Photoshop APP13 / TIFF tag 33723)
+    def app13_segment(payload):
+        return b"\xff\xed" + struct.pack(">H", len(payload) + 2) + payload
+
+    iptc_data = (b"\x1c\x02\x05\x00\x05Title" +
+                 b"\x1c\x02\x78\x00\x07Caption")
+    iptc_irb = (b"Photoshop 3.0\x00" + b"8BIM" + b"\x04\x04" + b"\x00\x00" +
+                struct.pack(">I", len(iptc_data)) + iptc_data +
+                (b"\x00" if len(iptc_data) % 2 else b""))
+    iptc_jpg = os.path.join(xmpdir, "iptc_src.jpg")
+    raw_jpg = read_bytes(os.path.join(DATA, "photo_srgb.jpg"))
+    with open(iptc_jpg, "wb") as f:
+        f.write(raw_jpg[:2] + app13_segment(iptc_irb) + raw_jpg[2:])
+    rc, out, err = run(["-o", xmpdir, "--suffix", "_iptc", iptc_jpg])
+    p_iptc = os.path.join(xmpdir, "iptc_src_iptc.jpg")
+    check(rc == 0 and os.path.exists(p_iptc),
+          f"IPTC JPEG: rc={rc} {err}")
+    check("iptc on" in out and "IPTC yes" in out,
+          f"IPTC should be reported as on: {out!r}")
+    if os.path.exists(p_iptc):
+        app13 = [pl for marker, pl in jpeg_segments(p_iptc) if marker == 0xED]
+        check(app13 == [iptc_irb],
+              "IPTC APP13 payload should be preserved through Photoshop IRB")
+        check(jpeg_xmp(p_iptc) == XMP,
+              "IPTC output should also keep the main XMP")
+        with Image.open(p_iptc) as im:
+            check(im.size == (1800, 1200), "IPTC output size")
+
+    rc, out, err = run(["-o", xmpdir, "--suffix", "_noiptc", "--no-iptc",
+                        iptc_jpg])
+    p_noiptc = os.path.join(xmpdir, "iptc_src_noiptc.jpg")
+    check(rc == 0 and os.path.exists(p_noiptc),
+          f"--no-iptc: rc={rc} {err}")
+    check("iptc off" in out and "IPTC no" in out,
+          f"--no-iptc should be reported: {out!r}")
+    if os.path.exists(p_noiptc):
+        check(not [pl for marker, pl in jpeg_segments(p_noiptc)
+                   if marker == 0xED],
+              "--no-iptc should drop the APP13 segment")
+
+    cfg_iptc = os.path.join(xmpdir, "iptc_off.ini")
+    with open(cfg_iptc, "w", encoding="utf-8") as f:
+        f.write("keep_iptc=false\n")
+    rc, out, err = run(["--config", cfg_iptc, "-o", xmpdir,
+                        "--suffix", "_iniptc", iptc_jpg])
+    p_iniptc = os.path.join(xmpdir, "iptc_src_iniptc.jpg")
+    check(rc == 0 and os.path.exists(p_iniptc),
+          f"ini keep_iptc=false: rc={rc} {err}")
+    check("IPTC no" in out, f"ini keep_iptc=false not applied: {out!r}")
+    if os.path.exists(p_iniptc):
+        check(not [pl for marker, pl in jpeg_segments(p_iniptc)
+                   if marker == 0xED],
+              "ini keep_iptc=false should drop the APP13 segment")
+
+    iptc_tif = os.path.join(xmpdir, "iptc.tif")
+    tifffile.imwrite(iptc_tif, np.zeros((48, 64, 3), np.uint8),
+                     photometric="rgb",
+                     extratags=[(33723, "B", len(iptc_data), iptc_data, True)])
+    rc, out, err = run(["-o", xmpdir, "--suffix", "_iptc", iptc_tif])
+    p_tif = os.path.join(xmpdir, "iptc_iptc.jpg")
+    check(rc == 0 and os.path.exists(p_tif),
+          f"IPTC TIFF tag 33723: rc={rc} {err}")
+    if os.path.exists(p_tif):
+        app13 = [pl for marker, pl in jpeg_segments(p_tif) if marker == 0xED]
+        check(app13 == [iptc_irb],
+              "TIFF tag 33723 should be copied into a JPEG APP13 IRB")
+
     # (e) Big-endian TIFF with tag 700 XMP
     be_tif = os.path.join(xmpdir, "xmp_be.tif")
     be_rgb = np.zeros((32, 48, 3), dtype=np.uint8)

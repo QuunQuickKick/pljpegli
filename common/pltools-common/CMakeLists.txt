@@ -23,6 +23,7 @@ add_library(plcommon STATIC
   src/exif.cc
   src/tiff_exif.cc
   src/inflate.cc
+  src/iptc.cc
   src/job.cc
   src/wic.cc
 )

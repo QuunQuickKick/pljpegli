@@ -10,6 +10,7 @@
 #include <new>
 
 #include "pl/exif.h"
+#include "pl/iptc.h"
 #include "pl/wic.h"
 
 using Microsoft::WRL::ComPtr;
@@ -254,6 +255,7 @@ bool DecodeImageWithWic(IWICImagingFactory* factory, const std::wstring& path,
   if (container == Container::kJpeg) {
     ExtractMetadataFromJpegFile(path, &out->exif, &out->xmp, warnings,
                                 &out->xmp_extended);
+    ExtractIptcFromJpegFile(path, &out->iptc, warnings);
   } else if (container == Container::kPng) {
     ExtractMetadataFromPngFile(path, &out->exif, &out->xmp, warnings);
   } else if (container == Container::kTiff) {
@@ -285,6 +287,7 @@ bool DecodeImageWithWic(IWICImagingFactory* factory, const std::wstring& path,
     if (st == XmpStatus::kTooLarge && warnings) {
       warnings->push_back("XMP data is too large; XMP was skipped");
     }
+    ExtractIptcFromTiffFile(path, &out->iptc, warnings);
   }
   return true;
 }

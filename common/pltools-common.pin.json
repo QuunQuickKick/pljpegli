@@ -1,8 +1,8 @@
 {
     "schema":  1,
     "project":  "pltools-common",
-    "version":  "0.6.0",
-    "commit":  "fe72e5b2097ed4abce8e0771d008bff3518e3852",
+    "version":  "0.7.0",
+    "commit":  "4332b6494fabc0a5ffba19bd3d20e090b7a4306c",
     "repository":  "https://github.com/QuunQuickKick/plcommon.git",
     "files":  [
                   {
@@ -15,11 +15,11 @@
                   },
                   {
                       "path":  "CHANGELOG.md",
-                      "sha256":  "ab309c24d3c3d00394a29c794ec742524aef4f690225051f0f1886bcbe68a35a"
+                      "sha256":  "81bc1ddfe1cc33a16d370dcc3039d66ca34783ed1d7ca5861e8680e6d402f68d"
                   },
                   {
                       "path":  "CMakeLists.txt",
-                      "sha256":  "69b0066858c17019caa6edf002772a49c0876342d1f1358b99892d42ee8c9497"
+                      "sha256":  "580e82dec5543137c76cb373be60d77a55cad23d25a3d9ffc5fb61bc29db113b"
                   },
                   {
                       "path":  "CONTRIBUTING.md",
@@ -44,6 +44,10 @@
                   {
                       "path":  "include/pl/file_io.h",
                       "sha256":  "b72a08a07145a4bd1c52ea0f909e658fc42d86844d0608292e32ac03f86963e3"
+                  },
+                  {
+                      "path":  "include/pl/iptc.h",
+                      "sha256":  "8299aad4dd7b1d43afb797d697d8ae9cada2b5eee7fedfaace9515a1864cfd0d"
                   },
                   {
                       "path":  "include/pl/job.h",
@@ -71,7 +75,7 @@
                   },
                   {
                       "path":  "README.md",
-                      "sha256":  "89c0887338de4aa3f1d7e5d8a174beaa896023428c80e0682916e55ab96a8c66"
+                      "sha256":  "1fe57faf7fd4aef48238f65f8433feb887f1d8b3202dfb70dbdde048ce12324b"
                   },
                   {
                       "path":  "SECURITY.md",
@@ -102,6 +106,10 @@
                       "sha256":  "d318f0bc17cdae6e24631820e96334ca4f971771dd53c5d43a4113b13a6f897c"
                   },
                   {
+                      "path":  "src/iptc.cc",
+                      "sha256":  "0ea7403f934135df7fef8163887b906bd5bbfc7a101696b774d34fe135e05475"
+                  },
+                  {
                       "path":  "src/job.cc",
                       "sha256":  "da405d722b5c4efb3eabd94dd798d1930dc954060e898ad3b24a8b2d0f00ed56"
                   },
@@ -127,7 +135,7 @@
                   },
                   {
                       "path":  "tests/test_main.cc",
-                      "sha256":  "c3269e11dcdf2244c8910d27ac82af75f3d40ab063d9e2efc517f739f8ec8207"
+                      "sha256":  "1abdb404934b57962efc8d468453c2df60ca711d81b27714339c1fea82c9f2eb"
                   },
                   {
                       "path":  "tests/test-import-scripts.ps1",
@@ -143,7 +151,7 @@
                   },
                   {
                       "path":  "VERSION",
-                      "sha256":  "97a5d6e540a6120d09c39ddb667e0e8e2bac7fcc2ffef813b82e08fd60365bce"
+                      "sha256":  "967d9afb101346667166f2e76e81910bc190488d7d41d50ca0072e9d92f00e32"
                   }
               ]
 }

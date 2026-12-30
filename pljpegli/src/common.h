@@ -33,6 +33,7 @@ struct DecodedImage {
   // Raw Extended XMP APP1 payloads from a JPEG input (namespace + GUID +
   // length + offset + chunk). Written back verbatim after the main XMP marker.
   std::vector<std::vector<uint8_t>> xmp_extended;
+  std::vector<uint8_t> iptc;    // raw IPTC-NAA (IIM) dataset (may be empty)
   std::wstring format;          // human readable, e.g. "TIFF 16-bit RGB"
 };
 
@@ -46,6 +47,7 @@ struct EncodeOptions {
   bool keep_exif = true;
   bool keep_icc = true;
   bool keep_xmp = true;
+  bool keep_iptc = true;
 };
 
 }  // namespace pl

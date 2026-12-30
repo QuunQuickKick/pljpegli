@@ -11,6 +11,7 @@
   - ICC プロファイルは色変換せずそのまま JPEG に埋め込みます（sRGB / Adobe RGB / Display P3 / ProPhoto など何でも可）。
   - EXIF（カメラ・レンズ・露出・撮影日時・著作権・GPS など）を保持します。
   - XMP（TIFF タグ 700 / PNG の iTXt（非圧縮・zlib 圧縮）/ JPEG の標準 APP1 XMP）を JPEG APP1 セグメントとして保持します。
+  - IPTC（JPEG の APP13 Photoshop IRB / TIFF タグ 34377・33723）を JPEG の APP13 Photoshop IRB（8BIM 0x0404）として保持します。
   - PhotoLab が渡す `"パス"` 形式の引数（スペースや日本語を含むパス、複数ファイル）に対応します。
 
 ## DxO PhotoLab 9 での設定手順
@@ -84,7 +85,7 @@
 | `--chroma 444\|440\|422\|420` | クロマサブサンプリング（既定 444） |
 | `-p, --progressive N` | プログレッシブ段階 0〜2（既定 2） |
 | `--no-adaptive-quantization` | 適応量子化を無効化 |
-| `--no-exif` / `--no-icc` / `--no-xmp` | EXIF / ICC / XMP を埋め込まない |
+| `--no-exif` / `--no-icc` / `--no-xmp` / `--no-iptc` | EXIF / ICC / XMP / IPTC を埋め込まない |
 | `-o, --out DIR` | 出力先ディレクトリ（既定: 入力と同じフォルダ） |
 | `--suffix STR` | 出力名に付ける接尾辞（既定 `_jpegli`）。パス区切りや不正なファイル名文字は指定不可 |
 | `--temp-suffix STR` | 中間ファイル接尾辞を追加（複数回指定可） |
@@ -113,16 +114,16 @@ temp_suffixes=_DxO, _openWith, _NewSuffix
 
 ### フォーマットごとのメタデータ対応
 
-| 入力形式 | ICC | EXIF | XMP |
-|---|---|---|---|
-| **TIFF**（8/16bit、先頭フレーム） | WIC のカラープロファイル（空なら WIC 経由でタグ 34675） | クラシック TIFF の IFD を直接解析して APP1 を構築（IFD0 の未知タグ・Rating、ExifIFD / GPS / Interop、MakerNote を保持。画像構造タグと IFD1 サムネイルは除く。BigTIFF・解析失敗時は WIC 再構築。65,533 バイト超は MakerNote などから省略して `note:`） | タグ 700（WIC、取れなければクラシック TIFF の IFD0 を直接解析。リトル／ビッグ両対応） |
-| **PNG**（8/16bit） | WIC（空なら WIC 経由で iCCP） | `eXIf` チャンク（65,533 バイトまで） | `iTXt` の `XML:com.adobe.xmp`（非圧縮・zlib 圧縮。壊れた圧縮や展開後の上限超過は警告してスキップ） |
-| **JPEG** | WIC（APP2） | APP1 `Exif\0\0`（最初の 1 つ） | APP1 標準 XMP（最初の 1 つ）と Extended XMP セグメント（標準 XMP がある場合）。Extended XMP は生の APP1 のまま再格納 |
-| **BMP** | WIC が返す場合のみ（V5 埋め込みプロファイル） | なし | なし |
-| **GIF** | WIC が返す場合のみ（通常なし） | なし | なし（XMP DataXMP 拡張は非対応） |
+| 入力形式 | ICC | EXIF | XMP | IPTC |
+|---|---|---|---|---|
+| **TIFF**（8/16bit、先頭フレーム） | WIC のカラープロファイル（空なら WIC 経由でタグ 34675） | クラシック TIFF の IFD を直接解析して APP1 を構築（IFD0 の未知タグ・Rating、ExifIFD / GPS / Interop、MakerNote を保持。画像構造タグと IFD1 サムネイルは除く。BigTIFF・解析失敗時は WIC 再構築。65,533 バイト超は MakerNote などから省略して `note:`） | タグ 700（WIC、取れなければクラシック TIFF の IFD0 を直接解析。リトル／ビッグ両対応） | タグ 34377（Photoshop IRB）または 33723（IPTC-NAA） |
+| **PNG**（8/16bit） | WIC（空なら WIC 経由で iCCP） | `eXIf` チャンク（65,533 バイトまで） | `iTXt` の `XML:com.adobe.xmp`（非圧縮・zlib 圧縮。壊れた圧縮や展開後の上限超過は警告してスキップ） | なし |
+| **JPEG** | WIC（APP2） | APP1 `Exif\0\0`（最初の 1 つ） | APP1 標準 XMP（最初の 1 つ）と Extended XMP セグメント（標準 XMP がある場合）。Extended XMP は生の APP1 のまま再格納 | APP13 Photoshop IRB（8BIM 0x0404） |
+| **BMP** | WIC が返す場合のみ（V5 埋め込みプロファイル） | なし | なし | なし |
+| **GIF** | WIC が返す場合のみ（通常なし） | なし | なし（XMP DataXMP 拡張は非対応） | なし |
 
-- 出力 JPEG では、ICC を APP2、XMP を APP1（`http://ns.adobe.com/xap/1.0/\0` + XMP 本体、上限 65,504 バイト）、EXIF を APP1（`Exif\0\0` + TIFF）に格納します。マーカー順は ICC → XMP → EXIF です。
-- IPTC / JUMBF / JPEG コメント / PNG テキストチャンクは保持しません。
+- 出力 JPEG では、ICC を APP2、XMP を APP1（`http://ns.adobe.com/xap/1.0/\0` + XMP 本体、上限 65,504 バイト）、EXIF を APP1（`Exif\0\0` + TIFF）、IPTC を APP13（`Photoshop 3.0\0` + 8BIM 0x0404）に格納します。マーカー順は ICC → XMP → EXIF → IPTC です。
+- JUMBF / JPEG コメント / PNG テキストチャンクは保持しません。
 - 壊れた・巨大なメタデータは警告（`note:`）を出してスキップし、画像本体のエンコードは続行します。
 
 ## 本家ツール（別配布 `jpegli-tools`）の使い方
