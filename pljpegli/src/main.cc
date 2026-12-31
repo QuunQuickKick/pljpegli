@@ -391,48 +391,58 @@ bool ProcessFile(IWICImagingFactory* factory, const std::wstring& input,
   std::wstring werr;
   std::wstring busy_note;
   WriteResult wr = WriteResult::kError;
-  {
-    // The final name choice, write and reservation form one atomic batch
-    // operation. Encode/decode above still run concurrently between workers.
-    std::lock_guard<std::mutex> lock(*write_mutex);
-    auto write_fresh = [&](int start) -> bool {
-      for (int n = start; n < 10000; ++n) {
+  bool written = false;
+  if (cfg.overwrite) {
+    bool use_base = false;
+    {
+      std::lock_guard<std::mutex> lock(*write_mutex);
+      if (!reserved->Contains(base)) {
+        output = base;
+        reserved->Add(output);
+        use_base = true;
+      }
+    }
+    if (use_base) {
+      wr = WriteFileAtomic(output, jpeg, true, &werr);
+      if (wr == WriteResult::kOk) {
+        written = true;
+      } else if (wr != WriteResult::kBusy) {
+        *error = L"cannot write " + output + L": " + werr;
+        return false;
+      }
+    }
+  }
+  if (!written) {
+    const bool was_busy = (wr == WriteResult::kBusy);
+    bool attempted = false;
+    for (int n = 0; n < 10000; ++n) {
+      {
+        std::lock_guard<std::mutex> lock(*write_mutex);
         output = (n == 0) ? base : InsertCounter(base, n);
         if (reserved->Contains(output)) continue;
-        wr = WriteFileAtomic(output, jpeg, false, &werr);
-        if (wr != WriteResult::kExists) return true;
+        reserved->Add(output);
       }
-      return false;
-    };
-    if (cfg.overwrite && !reserved->Contains(base)) {
-      wr = WriteFileAtomic(base, jpeg, true, &werr);
-      if (wr == WriteResult::kBusy) {
-        // The existing output file is in use or read-only and cannot be
-        // replaced. Keep the export working by choosing the next -1, -2, ...
-        // name instead of failing.
-        if (!write_fresh(1)) {
-          *error = L"cannot find a unique output file name for " + base;
-          return false;
-        }
-        if (wr == WriteResult::kOk) {
+      attempted = true;
+      wr = WriteFileAtomic(output, jpeg, false, &werr);
+      if (wr == WriteResult::kOk) {
+        written = true;
+        if (was_busy) {
           busy_note = L"note: " + fs::path(base).filename().wstring() +
                       L" could not be replaced (in use or read-only); saved as " +
                       fs::path(output).filename().wstring();
         }
+        break;
       }
-    } else {
-      // No-overwrite, or the base name would collide with another input or an
-      // output already produced in this batch: never replace the destination.
-      if (!write_fresh(0)) {
-        *error = L"cannot find a unique output file name for " + base;
-        return false;
-      }
+      if (wr != WriteResult::kExists) break;
     }
-    if (wr != WriteResult::kOk) {
-      *error = L"cannot write " + output + L": " + werr;
+    if (!written) {
+      if (!attempted || wr == WriteResult::kExists) {
+        *error = L"cannot find a unique output file name for " + base;
+      } else {
+        *error = L"cannot write " + output + L": " + werr;
+      }
       return false;
     }
-    reserved->Add(output);
   }
   if (!busy_note.empty()) out->Info(busy_note);
   bool temp_deleted = false;
