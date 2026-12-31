@@ -1,6 +1,6 @@
 # pljpegli
 
-Google の [jpegli](https://github.com/google/jpegli) を Windows x64 向けにビルドし、DxO PhotoLab 9 の「アプリケーションへエクスポート」から使えるようにした非公式ツールです。TIFF（8/16bit）を Windows 標準の WIC で読み、ICC プロファイル・EXIF・XMP を保持したまま jpegli で JPEG にエンコードします。
+Google の [jpegli](https://github.com/google/jpegli) を Windows x64 向けにビルドし、DxO PhotoLab 9 の「アプリケーションへエクスポート」から使えるようにした非公式ツールです。TIFF（8/16bit）を Windows 標準の WIC で読み、ICC プロファイル・EXIF・XMP・IPTC を保持したまま jpegli で JPEG にエンコードします。
 
 > **非公式プロジェクトについて**
 > 本プロジェクトは Google や DxO Labs とは無関係の非公式ツールであり、提携・承認・スポンサー関係はありません。
@@ -13,7 +13,9 @@ Google の [jpegli](https://github.com/google/jpegli) を Windows x64 向けに�
 - PhotoLab 9 の中間ファイル（`元名_DxO.tif`、`元名_openWith.tif`）を自動処理し、`元名_jpegli.jpg` を生成して中間 TIFF を削除
 - 16bit TIFF / PNG を 16bit のまま jpegli に渡す（8bit に丸めない）
 - ICC プロファイルと EXIF（カメラ・レンズ・露出・撮影日時・GPS など）を保持
-- XMP を JPEG APP1 セグメントとして保持（TIFF タグ 700 / PNG iTXt / JPEG APP1 XMP、`--no-xmp` で無効化）
+- XMP を JPEG APP1 セグメントとして保持（TIFF タグ 700 / PNG iTXt（非圧縮・zlib 圧縮）/ JPEG APP1 XMP。Extended XMP のパススルー、パディング調整、`--no-xmp` で無効化）
+- IPTC（IIM）を JPEG APP13 Photoshop IRB として保持（JPEG APP13 / TIFF タグ 34377・33723 / PNG raw profile から取得、`--no-iptc` で無効化）
+- 複数入力の自動並列処理（`jobs=0` で自動、最大 4。`--jobs N` で調整可能）
 - 進捗表示: ターミナルでは複数ファイル処理時に簡単な進捗バー、PhotoLab から起動された場合（コンソールなし）は小さな進捗ウィンドウを表示（`--no-progress` / `progress=false` で無効）
 - 静的リンクの x64 バイナリ（VC++ ランタイム不要）。本家ツール `cjpegli.exe` / `djpegli.exe` は非公式ビルドとして別 zip で配布
 

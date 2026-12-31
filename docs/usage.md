@@ -1,6 +1,6 @@
 # 使い方
 
-`pljpegli.exe` は、DxO PhotoLab 9 の「アプリケーションへエクスポート」から渡された画像を jpegli で JPEG に変換するツールです。TIFF（8/16bit）・PNG（8/16bit）・JPEG・BMP・GIF を Windows 標準の WIC で読み、ICC プロファイル・EXIF・XMP を保持したままエンコードします。
+`pljpegli.exe` は、DxO PhotoLab 9 の「アプリケーションへエクスポート」から渡された画像を jpegli で JPEG に変換するツールです。TIFF（8/16bit）・PNG（8/16bit）・JPEG・BMP・GIF を Windows 標準の WIC で読み、ICC プロファイル・EXIF・XMP・IPTC を保持したままエンコードします。
 
 ## なぜ `pljpegli.exe` が必要か
 
@@ -32,7 +32,7 @@
    - 続けて `pljpegli.exe` が起動し、同じフォルダに `元名_jpegli.jpg` を生成します。
    - 正常終了後、中間ファイル `元名_DxO.tif` は自動削除されます。
    - 例: `NZ6_1222.ARW` → `NZ6_1222_DxO.tif` → **`NZ6_1222_jpegli.jpg`**
-7. 出力された JPEG は PhotoLab のカタログにも表示されます。ICC プロファイル・EXIF・XMP が入っているので、そのまま閲覧・共有・現像に使えます。
+7. 出力された JPEG は PhotoLab のカタログにも表示されます。ICC プロファイル・EXIF・XMP・IPTC が入っているので、そのまま閲覧・共有・現像に使えます。
 
 ### 注意点
 
