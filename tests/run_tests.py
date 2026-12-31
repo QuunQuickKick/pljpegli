@@ -548,11 +548,15 @@ def main():
           "redirected stdout must not contain progress bar characters")
 
     # Multiple files with parallel input processing.
+    par_seq = os.path.join(WORK, "multi_par_seq")
     par = os.path.join(WORK, "multi_parallel")
+    os.makedirs(par_seq)
     os.makedirs(par)
     par_inputs = [os.path.join(DATA, "photo_srgb_8.tif"),
                   os.path.join(DATA, "photo_srgb_16.png"),
                   os.path.join(DATA, "photo_srgb.jpg")]
+    rc, _, err = run(["--jobs", "1", "-o", par_seq, "--suffix", ""] + par_inputs)
+    check(rc == 0, f"parallel baseline exit {rc} {err}")
     rc, out, err = run(["--jobs", "4", "-o", par, "--suffix", ""] + par_inputs)
     check(rc == 0, f"parallel multi exit {rc} {err}")
     check(sorted(os.listdir(par)) == [
@@ -560,7 +564,7 @@ def main():
     ], f"parallel multi outputs {os.listdir(par)}")
     for name in ("photo_srgb.jpg", "photo_srgb_16.jpg", "photo_srgb_8.jpg"):
         check(read_bytes(os.path.join(par, name)) ==
-              read_bytes(os.path.join(multi, name)),
+              read_bytes(os.path.join(par_seq, name)),
               f"parallel output differs from sequential: {name}")
 
     # Parallel jobs must still allocate unique names for colliding outputs.
