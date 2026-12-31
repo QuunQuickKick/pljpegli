@@ -14,6 +14,7 @@
 #include <cwctype>
 
 #include "inflate.h"
+#include "metadata_reader.h"
 #include "pl/file_io.h"
 
 using Microsoft::WRL::ComPtr;
@@ -833,49 +834,61 @@ void ExtractMetadataFromJpegFile(
   exif->clear();
   xmp->clear();
   if (extended_xmp) extended_xmp->clear();
-  std::vector<uint8_t> bytes;
-  if (!ReadFilePrefix(path, kMetadataReadLimit, &bytes)) return;
-  if (bytes.size() < 4 || bytes[0] != 0xFF || bytes[1] != 0xD8) return;
-  size_t pos = 2;
+  internal::MetadataReader reader;
+  if (!reader.Open(path, kMetadataReadLimit)) return;
+  uint8_t soi[2] = {};
+  if (!reader.ReadAt(0, soi, sizeof(soi)) || soi[0] != 0xFF ||
+      soi[1] != 0xD8) {
+    return;
+  }
+  uint64_t pos = 2;
   bool saw_extended_xmp = false;
   bool extended_too_large = false;
   size_t extended_bytes = 0;
   std::vector<std::vector<uint8_t>> extended_segments;
   bool xmp_too_large = false;
-  while (pos + 4 <= bytes.size()) {
-    if (bytes[pos] != 0xFF) {
+  while (pos + 4 <= reader.size()) {
+    uint8_t b = 0;
+    if (!reader.ReadByte(pos, &b) || b != 0xFF) {
       ++pos;
       continue;
     }
-    while (pos < bytes.size() && bytes[pos] == 0xFF) ++pos;
-    if (pos >= bytes.size()) break;
-    const uint8_t marker = bytes[pos++];
+    while (pos < reader.size() && reader.ReadByte(pos, &b) && b == 0xFF) {
+      ++pos;
+    }
+    if (pos >= reader.size()) break;
+    const uint8_t marker = b;
+    ++pos;
     if (marker == 0x00 || marker == 0x01 || marker == 0xD8 ||
         (marker >= 0xD0 && marker <= 0xD7)) {
       continue;
     }
     if (marker == 0xD9 || marker == 0xDA) break;
-    if (pos + 2 > bytes.size()) break;
-    const size_t len = ((size_t)bytes[pos] << 8) | bytes[pos + 1];
-    if (len < 2 || pos + len > bytes.size()) break;
-    const uint8_t* payload = bytes.data() + pos + 2;
+    if (pos + 2 > reader.size()) break;
+    uint8_t lb[2] = {};
+    if (!reader.ReadAt(pos, lb, sizeof(lb))) break;
+    const size_t len = ((size_t)lb[0] << 8) | lb[1];
+    if (len < 2 || pos + len > reader.size()) break;
     const size_t plen = len - 2;
     if (marker == 0xE1) {
+      std::vector<uint8_t> payload;
+      if (!reader.ReadVector(pos + 2, plen, &payload)) break;
       if (exif->empty() && plen >= 6 &&
-          memcmp(payload, "Exif\0\0", 6) == 0) {
-        exif->assign(payload, payload + plen);
+          memcmp(payload.data(), "Exif\0\0", 6) == 0) {
+        exif->assign(payload.begin(), payload.end());
       } else if (xmp->empty() && plen >= kJpegXmpPrefixBytes &&
-                 memcmp(payload, kXmpNamespace, kJpegXmpPrefixBytes) == 0) {
+                 memcmp(payload.data(), kXmpNamespace,
+                        kJpegXmpPrefixBytes) == 0) {
         const size_t xlen = plen - kJpegXmpPrefixBytes;
         if (xlen > 0) {
           if (xlen > kMaxXmpBytes) {
             xmp_too_large = true;
           } else {
-            xmp->assign(payload + kJpegXmpPrefixBytes, payload + plen);
+            xmp->assign(payload.begin() + kJpegXmpPrefixBytes, payload.end());
           }
         }
       } else if (plen >= kJpegExtXmpPrefixBytes &&
-                 memcmp(payload, kXmpExtensionNamespace,
+                 memcmp(payload.data(), kXmpExtensionNamespace,
                         kJpegExtXmpPrefixBytes) == 0) {
         saw_extended_xmp = true;
         if (extended_xmp && !extended_too_large) {
@@ -883,7 +896,7 @@ void ExtractMetadataFromJpegFile(
             extended_too_large = true;
             extended_segments.clear();
           } else {
-            extended_segments.emplace_back(payload, payload + plen);
+            extended_segments.push_back(std::move(payload));
             extended_bytes += plen;
           }
         }
@@ -986,54 +999,68 @@ void ExtractMetadataFromPngFile(const std::wstring& path,
                                 std::vector<std::string>* warnings) {
   exif->clear();
   xmp->clear();
-  std::vector<uint8_t> bytes;
-  if (!ReadFilePrefix(path, kMetadataReadLimit, &bytes)) return;
+  internal::MetadataReader reader;
+  if (!reader.Open(path, kMetadataReadLimit)) return;
   static const uint8_t kSig[8] = {137, 80, 78, 71, 13, 10, 26, 10};
-  if (bytes.size() < 8 || memcmp(bytes.data(), kSig, 8) != 0) return;
-  size_t pos = 8;
+  uint8_t sig[8] = {};
+  if (!reader.ReadAt(0, sig, sizeof(sig)) ||
+      memcmp(sig, kSig, sizeof(kSig)) != 0) {
+    return;
+  }
+  uint64_t pos = 8;
   bool compressed_invalid = false;
   bool xmp_too_large = false;
   bool exif_too_large = false;
-  while (pos + 12 <= bytes.size()) {
-    const uint32_t len = ((uint32_t)bytes[pos] << 24) |
-                         ((uint32_t)bytes[pos + 1] << 16) |
-                         ((uint32_t)bytes[pos + 2] << 8) | bytes[pos + 3];
-    const uint8_t* type = bytes.data() + pos + 4;
-    if (len > bytes.size() - pos - 12) break;
-    const uint8_t* data = bytes.data() + pos + 8;
-    if (memcmp(type, "eXIf", 4) == 0) {
-      if (exif->empty()) {
-        const uint8_t* p = data;
-        size_t n = len;
-        if (n >= 6 && memcmp(p, "Exif\0\0", 6) == 0) {
-          p += 6;
-          n -= 6;
-        }
-        // Keep larger payloads for formats that can carry them; JPEG callers
-        // still enforce the APP1 marker limit.
-        if (n >= 8) {
-          if (n + 6 <= kMaxExifBytes) {
-            exif->insert(exif->end(), {'E', 'x', 'i', 'f', 0, 0});
-            exif->insert(exif->end(), p, p + n);
-          } else {
-            exif_too_large = true;
+  while (pos + 12 <= reader.size()) {
+    uint8_t hdr[8] = {};
+    if (!reader.ReadAt(pos, hdr, sizeof(hdr))) break;
+    const uint32_t len = ((uint32_t)hdr[0] << 24) |
+                         ((uint32_t)hdr[1] << 16) |
+                         ((uint32_t)hdr[2] << 8) | hdr[3];
+    const uint8_t* type = hdr + 4;
+    if ((uint64_t)len > reader.size() - pos - 12) break;
+    if (memcmp(type, "IEND", 4) == 0) break;
+    const bool is_exif = memcmp(type, "eXIf", 4) == 0;
+    const bool is_itxt = memcmp(type, "iTXt", 4) == 0;
+    const bool is_text = memcmp(type, "tEXt", 4) == 0;
+    const bool is_ztxt = memcmp(type, "zTXt", 4) == 0;
+    if (is_exif || is_itxt || is_text || is_ztxt) {
+      std::vector<uint8_t> data;
+      if (!reader.ReadVector(pos + 8, len, &data)) break;
+      if (is_exif) {
+        if (exif->empty()) {
+          const uint8_t* p = data.data();
+          size_t n = len;
+          if (n >= 6 && memcmp(p, "Exif\0\0", 6) == 0) {
+            p += 6;
+            n -= 6;
+          }
+          // Keep larger payloads for formats that can carry them; JPEG callers
+          // still enforce the APP1 marker limit.
+          if (n >= 8) {
+            if (n + 6 <= kMaxExifBytes) {
+              exif->insert(exif->end(), {'E', 'x', 'i', 'f', 0, 0});
+              exif->insert(exif->end(), p, p + n);
+            } else {
+              exif_too_large = true;
+            }
           }
         }
+      } else if (is_itxt) {
+        if (xmp->empty()) {
+          ParsePngItxtXmp(data.data(), len, xmp, &compressed_invalid,
+                          &xmp_too_large);
+        }
+      } else if (is_text) {
+        if (xmp->empty()) ParsePngTextXmp(data.data(), len, xmp, &xmp_too_large);
+      } else if (is_ztxt) {
+        if (xmp->empty()) {
+          ParsePngZtxtXmp(data.data(), len, xmp, &compressed_invalid,
+                          &xmp_too_large);
+        }
       }
-    } else if (memcmp(type, "iTXt", 4) == 0) {
-      if (xmp->empty()) {
-        ParsePngItxtXmp(data, len, xmp, &compressed_invalid, &xmp_too_large);
-      }
-    } else if (memcmp(type, "tEXt", 4) == 0) {
-      if (xmp->empty()) ParsePngTextXmp(data, len, xmp, &xmp_too_large);
-    } else if (memcmp(type, "zTXt", 4) == 0) {
-      if (xmp->empty()) {
-        ParsePngZtxtXmp(data, len, xmp, &compressed_invalid, &xmp_too_large);
-      }
-    } else if (memcmp(type, "IEND", 4) == 0) {
-      break;
     }
-    pos += 12 + (size_t)len;
+    pos += 12 + (uint64_t)len;
   }
   if (warnings) {
     if (exif_too_large && exif->empty()) {

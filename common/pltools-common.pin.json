@@ -2,7 +2,7 @@
     "schema":  1,
     "project":  "pltools-common",
     "version":  "0.10.3",
-    "commit":  "5842dcbbcb76bef289e5be49b194c3a869e5caa8",
+    "commit":  "28014ca1662abe2164fe4134c0a18b688649b94e",
     "repository":  "https://github.com/QuunQuickKick/plcommon.git",
     "files":  [
                   {
@@ -91,7 +91,7 @@
                   },
                   {
                       "path":  "src/exif.cc",
-                      "sha256":  "718c053feb06bd58da1f2c93ca45a5ef4dc4be09de25476b00bbc396b0656415"
+                      "sha256":  "a429af373b3a2595705eafa399be6773f106d5927160fdc4a1e8eb8cc38357cf"
                   },
                   {
                       "path":  "src/file_io.cc",
@@ -107,11 +107,15 @@
                   },
                   {
                       "path":  "src/iptc.cc",
-                      "sha256":  "1db8526dc3594e8ffd69ef4a2a04a6c3dcc805a0deef24365445701121234538"
+                      "sha256":  "9be21fc438f4410cfd712b0cd1516b1a9dc14d5b0e056a7c7fcea06d20d990ff"
                   },
                   {
                       "path":  "src/job.cc",
                       "sha256":  "5d9f251435082199a21cbaef5be59536ccc9092817ebdb533181b93ff24c0935"
+                  },
+                  {
+                      "path":  "src/metadata_reader.h",
+                      "sha256":  "34af60a2b2a7a7a327f09dc128a48bc61ca3078017557aeed7292c1d38f9f0a9"
                   },
                   {
                       "path":  "src/path.cc",
