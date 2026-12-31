@@ -176,9 +176,10 @@ bool DecodeImageWithWic(IWICImagingFactory* factory, const std::wstring& path,
     *err = FormatHr(L"WIC GetPixelFormat", hr);
     return false;
   }
-  const bool gray =
-      pl::IsWicGrayPixelFormat(native) ||
+  const bool gray_hint =
+      (container == Container::kPng || container == Container::kTiff) &&
       pl::ProbeWicGrayscaleHint(path) == pl::WicGrayscaleHint::kGray;
+  const bool gray = pl::IsWicGrayPixelFormat(native) || gray_hint;
   const bool deep = pl::IsWicDeepPixelFormat(native);
 
   WICPixelFormatGUID target;
