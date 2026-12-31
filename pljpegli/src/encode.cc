@@ -188,7 +188,15 @@ bool EncodeJpegli(const DecodedImage& img, const EncodeOptions& opt,
   for (uint32_t y = 0; y < img.height; ++y) {
     rows[y] = const_cast<JSAMPROW>(img.pixels.data() + (size_t)y * row_bytes);
   }
-  jpegli_write_scanlines(&cinfo, rows.data(), img.height);
+  const JDIMENSION written =
+      jpegli_write_scanlines(&cinfo, rows.data(), img.height);
+  if (written != img.height) {
+    free(outbuf);
+    outbuf = nullptr;
+    jpegli_destroy_compress(&cinfo);
+    *err = "jpegli consumed fewer scanlines than expected";
+    return false;
+  }
   jpegli_finish_compress(&cinfo);
   if (!outbuf || outsize == 0) {
     if (outbuf) free(outbuf);
