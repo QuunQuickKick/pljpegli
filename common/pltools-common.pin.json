@@ -2,7 +2,7 @@
     "schema":  1,
     "project":  "pltools-common",
     "version":  "0.10.3",
-    "commit":  "28014ca1662abe2164fe4134c0a18b688649b94e",
+    "commit":  "1d7aeb4e64c20527e28cd2d465621558ae440e3c",
     "repository":  "https://github.com/QuunQuickKick/plcommon.git",
     "files":  [
                   {
@@ -135,7 +135,7 @@
                   },
                   {
                       "path":  "src/wic.cc",
-                      "sha256":  "75f7297bcd023b347d6bd9fd067532369287421d7ddb4499dcfd2a443fc13708"
+                      "sha256":  "4cebae9b0cd12901d979dcad13c9bbd1f188102d075a84b0b953e4d247c2c64a"
                   },
                   {
                       "path":  "tests/test_main.cc",

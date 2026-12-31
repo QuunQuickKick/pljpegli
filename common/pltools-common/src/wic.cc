@@ -6,6 +6,7 @@
 #include <cstring>
 #include <vector>
 
+#include "metadata_reader.h"
 #include "pl/file_io.h"
 
 namespace pl {
@@ -74,15 +75,16 @@ uint32_t Read32(const uint8_t* p, bool little_endian) {
 }  // namespace
 
 WicGrayscaleHint ProbeWicGrayscaleHint(const std::wstring& path) {
-  std::vector<uint8_t> head;
-  if (!ReadFileRange(path, 0, 8, &head) || head.size() < 8)
-    return WicGrayscaleHint::kUnknown;
+  internal::MetadataReader reader;
+  if (!reader.Open(path, UINT64_MAX)) return WicGrayscaleHint::kUnknown;
+  uint8_t head[8] = {};
+  if (!reader.ReadAt(0, head, sizeof(head))) return WicGrayscaleHint::kUnknown;
 
   static const uint8_t kPngSignature[8] = {137, 80, 78, 71, 13, 10, 26, 10};
-  if (std::memcmp(head.data(), kPngSignature, 8) == 0) {
-    std::vector<uint8_t> png;
-    if (!ReadFileRange(path, 0, 33, &png) || png.size() < 33 ||
-        std::memcmp(png.data() + 12, "IHDR", 4) != 0) {
+  if (std::memcmp(head, kPngSignature, 8) == 0) {
+    uint8_t png[33] = {};
+    if (!reader.ReadAt(0, png, sizeof(png)) ||
+        std::memcmp(png + 12, "IHDR", 4) != 0) {
       return WicGrayscaleHint::kUnknown;
     }
     // PNG IHDR color type is byte 25: 0 = gray, 2 = RGB, 3 = palette,
@@ -106,19 +108,19 @@ WicGrayscaleHint ProbeWicGrayscaleHint(const std::wstring& path) {
   } else if (!(head[0] == 'M' && head[1] == 'M')) {
     return WicGrayscaleHint::kUnknown;
   }
-  if (Read16(head.data() + 2, little_endian) != 42)
+  if (Read16(head + 2, little_endian) != 42)
     return WicGrayscaleHint::kUnknown;  // not a classic TIFF
 
-  const uint32_t ifd0 = Read32(head.data() + 4, little_endian);
+  const uint32_t ifd0 = Read32(head + 4, little_endian);
   if (ifd0 < 8) return WicGrayscaleHint::kUnknown;
-  std::vector<uint8_t> count_buf;
-  if (!ReadFileRange(path, ifd0, 2, &count_buf) || count_buf.size() < 2)
+  uint8_t count_buf[2] = {};
+  if (!reader.ReadAt(ifd0, count_buf, sizeof(count_buf))) {
     return WicGrayscaleHint::kUnknown;
-  const uint32_t count = Read16(count_buf.data(), little_endian);
+  }
+  const uint32_t count = Read16(count_buf, little_endian);
   if (count == 0 || count > 4096) return WicGrayscaleHint::kUnknown;
-  std::vector<uint8_t> entries;
-  if (!ReadFileRange(path, (uint64_t)ifd0 + 2, (size_t)count * 12, &entries) ||
-      entries.size() < (size_t)count * 12) {
+  std::vector<uint8_t> entries((size_t)count * 12);
+  if (!reader.ReadAt((uint64_t)ifd0 + 2, entries.data(), entries.size())) {
     return WicGrayscaleHint::kUnknown;
   }
   for (uint32_t i = 0; i < count; ++i) {
