@@ -5,6 +5,7 @@
 #pragma once
 
 #include <cstddef>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -14,6 +15,10 @@ namespace pl {
 // Callers can use Contains() before writing an output so a batch never
 // overwrites one of its own inputs or an output produced earlier in the same
 // run, even when overwrite mode is enabled.
+//
+// Add(), Contains() and size() are individually thread-safe. A check-then-act
+// sequence (Contains() followed by writing the file and Add()) still needs
+// caller-level serialization or pre-assigned output names.
 class OutputReservations {
  public:
   OutputReservations() = default;
@@ -27,7 +32,7 @@ class OutputReservations {
   // path or, when both exist, by file identity.
   bool Contains(const std::wstring& path) const;
 
-  size_t size() const { return entries_.size(); }
+  size_t size() const;
 
  private:
   struct Identity {
@@ -44,6 +49,7 @@ class OutputReservations {
   static bool ReadIdentity(const std::wstring& path, Identity* out);
   static bool SameIdentity(const Identity& a, const Identity& b);
 
+  mutable std::mutex mutex_;
   std::vector<Entry> entries_;
 };
 

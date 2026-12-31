@@ -9,6 +9,7 @@
 
 #include <cstddef>
 #include <cstdio>
+#include <mutex>
 #include <string>
 
 namespace pl {
@@ -18,6 +19,9 @@ namespace pl {
 void ShowMessageBox(const std::wstring& title, const std::wstring& message,
                     bool is_error);
 
+// Console/log output. Info/Error/Raw and the progress methods may be called
+// concurrently from worker threads. Init() and Close() must not overlap other
+// calls (normally Init() runs before workers start and Close() after they join).
 class Output {
  public:
   Output() = default;
@@ -62,6 +66,7 @@ class Output {
   bool progress_visible_ = false;
   size_t progress_last_len_ = 0;
   FILE* log_ = nullptr;
+  std::mutex mutex_;
 };
 
 }  // namespace pl

@@ -547,6 +547,38 @@ def main():
     check("\r" not in out.replace("\r\n", "\n"),
           "redirected stdout must not contain progress bar characters")
 
+    # Multiple files with parallel input processing.
+    par = os.path.join(WORK, "multi_parallel")
+    os.makedirs(par)
+    par_inputs = [os.path.join(DATA, "photo_srgb_8.tif"),
+                  os.path.join(DATA, "photo_srgb_16.png"),
+                  os.path.join(DATA, "photo_srgb.jpg")]
+    rc, out, err = run(["--jobs", "4", "-o", par, "--suffix", ""] + par_inputs)
+    check(rc == 0, f"parallel multi exit {rc} {err}")
+    check(sorted(os.listdir(par)) == [
+        "photo_srgb.jpg", "photo_srgb_16.jpg", "photo_srgb_8.jpg"
+    ], f"parallel multi outputs {os.listdir(par)}")
+    for name in ("photo_srgb.jpg", "photo_srgb_16.jpg", "photo_srgb_8.jpg"):
+        check(read_bytes(os.path.join(par, name)) ==
+              read_bytes(os.path.join(multi, name)),
+              f"parallel output differs from sequential: {name}")
+
+    # Parallel jobs must still allocate unique names for colliding outputs.
+    dupdir = os.path.join(WORK, "multi_parallel_dup")
+    os.makedirs(dupdir)
+    dup_tif = os.path.join(dupdir, "same_stem.tif")
+    dup_png = os.path.join(dupdir, "same_stem.png")
+    shutil.copyfile(os.path.join(DATA, "photo_srgb_8.tif"), dup_tif)
+    shutil.copyfile(os.path.join(DATA, "photo_srgb_16.png"), dup_png)
+    dupe_out = os.path.join(WORK, "multi_parallel_dup_out")
+    os.makedirs(dupe_out)
+    rc, out, err = run(["--jobs", "4", "-o", dupe_out, "--suffix", "",
+                        dup_tif, dup_png])
+    check(rc == 0, f"parallel duplicate-name exit {rc} {err}")
+    check(sorted(os.listdir(dupe_out)) == [
+        "same_stem-1.jpg", "same_stem.jpg"
+    ], f"parallel duplicate-name outputs {os.listdir(dupe_out)}")
+
     # --no-progress is accepted and leaves redirected output unchanged.
     multi_np = os.path.join(WORK, "multi_np")
     os.makedirs(multi_np)

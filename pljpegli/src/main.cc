@@ -16,6 +16,7 @@
 #include <wrl/client.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -25,8 +26,10 @@
 #include <cwctype>
 #include <exception>
 #include <filesystem>
+#include <mutex>
 #include <new>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "common.h"
@@ -97,7 +100,18 @@ struct Config {
   bool progress = true;
   bool quiet = false;
   bool verbose = false;
+  // Number of input files processed concurrently. 0 = automatic, 1 = sequential.
+  int jobs = 1;
 };
+
+size_t ResolveJobCount(int configured, size_t input_count) {
+  if (input_count == 0) return 0;
+  size_t jobs = configured > 0 ? (size_t)configured
+                               : (size_t)std::thread::hardware_concurrency();
+  if (jobs == 0) jobs = 1;
+  if (jobs > 256) jobs = 256;
+  return std::min(jobs, input_count);
+}
 
 // ---------------------------------------------------------------------------
 // Help / version
@@ -136,6 +150,7 @@ void PrintHelp(Output* out) {
       L"      --delete-temp      Delete intermediate inputs (temp_suffixes) after success (default)\r\n"
       L"      --keep-temp        Keep the PhotoLab intermediate input files\r\n"
       L"      --temp-suffix STR  Also treat files ending in STR as intermediate (repeatable)\r\n"
+      L"      --jobs N           Input files processed concurrently (0 = auto, default 1)\r\n"
       L"\r\n"
       L"Other options:\r\n"
       L"      --config PATH      Use a specific ini file instead of pljpegli.ini\r\n"
@@ -250,6 +265,9 @@ bool LoadIni(const std::wstring& path, Config* cfg,
     } else if (key == L"progress") {
       if (pl::ParseBool(value, &b)) cfg->progress = b;
       else warnings->push_back(L"invalid boolean value for progress: " + value);
+    } else if (key == L"jobs") {
+      if (ParseIntRange(value, 0, 256, &iv)) cfg->jobs = iv;
+      else warnings->push_back(L"invalid jobs value: " + value);
     } else if (key == L"suffix") {
       if (IsValidNameSuffix(value)) {
         cfg->suffix = value;
@@ -307,7 +325,8 @@ std::wstring DescribeQuality(const Config& cfg) {
 
 bool ProcessFile(IWICImagingFactory* factory, const std::wstring& input,
                  const Config& cfg, Output* out,
-                 pl::OutputReservations* reserved, std::wstring* error) {
+                 pl::OutputReservations* reserved,
+                 std::mutex* write_mutex, std::wstring* error) {
   auto t0 = std::chrono::steady_clock::now();
   if (!FileExists(input)) {
     *error = L"file not found";
@@ -365,45 +384,52 @@ bool ProcessFile(IWICImagingFactory* factory, const std::wstring& input,
   }
 
   std::wstring werr;
+  std::wstring busy_note;
   WriteResult wr = WriteResult::kError;
-  auto write_fresh = [&](int start) -> bool {
-    for (int n = start; n < 10000; ++n) {
-      output = (n == 0) ? base : InsertCounter(base, n);
-      if (reserved->Contains(output)) continue;
-      wr = WriteFileAtomic(output, jpeg, false, &werr);
-      if (wr != WriteResult::kExists) return true;
-    }
-    return false;
-  };
-  if (cfg.overwrite && !reserved->Contains(base)) {
-    wr = WriteFileAtomic(base, jpeg, true, &werr);
-    if (wr == WriteResult::kBusy) {
-      // The existing output file is in use or read-only and cannot be
-      // replaced. Keep the export working by choosing the next -1, -2, ...
-      // name instead of failing.
-      if (!write_fresh(1)) {
+  {
+    // The final name choice, write and reservation form one atomic batch
+    // operation. Encode/decode above still run concurrently between workers.
+    std::lock_guard<std::mutex> lock(*write_mutex);
+    auto write_fresh = [&](int start) -> bool {
+      for (int n = start; n < 10000; ++n) {
+        output = (n == 0) ? base : InsertCounter(base, n);
+        if (reserved->Contains(output)) continue;
+        wr = WriteFileAtomic(output, jpeg, false, &werr);
+        if (wr != WriteResult::kExists) return true;
+      }
+      return false;
+    };
+    if (cfg.overwrite && !reserved->Contains(base)) {
+      wr = WriteFileAtomic(base, jpeg, true, &werr);
+      if (wr == WriteResult::kBusy) {
+        // The existing output file is in use or read-only and cannot be
+        // replaced. Keep the export working by choosing the next -1, -2, ...
+        // name instead of failing.
+        if (!write_fresh(1)) {
+          *error = L"cannot find a unique output file name for " + base;
+          return false;
+        }
+        if (wr == WriteResult::kOk) {
+          busy_note = L"note: " + fs::path(base).filename().wstring() +
+                      L" could not be replaced (in use or read-only); saved as " +
+                      fs::path(output).filename().wstring();
+        }
+      }
+    } else {
+      // No-overwrite, or the base name would collide with another input or an
+      // output already produced in this batch: never replace the destination.
+      if (!write_fresh(0)) {
         *error = L"cannot find a unique output file name for " + base;
         return false;
       }
-      if (wr == WriteResult::kOk) {
-        out->Info(L"note: " + fs::path(base).filename().wstring() +
-                  L" could not be replaced (in use or read-only); saved as " +
-                  fs::path(output).filename().wstring());
-      }
     }
-  } else {
-    // No-overwrite, or the base name would collide with another input or an
-    // output already produced in this batch: never replace the destination.
-    if (!write_fresh(0)) {
-      *error = L"cannot find a unique output file name for " + base;
+    if (wr != WriteResult::kOk) {
+      *error = L"cannot write " + output + L": " + werr;
       return false;
     }
+    reserved->Add(output);
   }
-  if (wr != WriteResult::kOk) {
-    *error = L"cannot write " + output + L": " + werr;
-    return false;
-  }
-  reserved->Add(output);
+  if (!busy_note.empty()) out->Info(busy_note);
   bool temp_deleted = false;
   std::wstring cleanup_note;
   if (ni.is_temp && cfg.delete_temp && !PathsEquivalent(input, output)) {
@@ -481,6 +507,8 @@ struct CliOverrides {
   bool verbose = false;
   bool no_gui = false;
   bool no_progress = false;
+  bool has_jobs = false;
+  int jobs = 1;
 };
 
 int Run(int argc, wchar_t** argv) {
@@ -624,6 +652,16 @@ int Run(int argc, wchar_t** argv) {
       ov.no_gui = true;
     } else if (a == L"--no-progress") {
       ov.no_progress = true;
+    } else if (a == L"--jobs") {
+      if (need_value(&i, a, &value)) {
+        int n = 0;
+        if (ParseIntRange(value, 0, 256, &n)) {
+          ov.has_jobs = true;
+          ov.jobs = n;
+        } else {
+          arg_errors.push_back(L"invalid jobs value: " + value);
+        }
+      }
     } else {
       arg_errors.push_back(L"unknown option: " + a);
     }
@@ -667,6 +705,7 @@ int Run(int argc, wchar_t** argv) {
   if (ov.verbose) cfg.verbose = true;
   if (ov.no_gui) cfg.gui_errors = false;
   if (ov.no_progress) cfg.progress = false;
+  if (ov.has_jobs) cfg.jobs = ov.jobs;
 
   Output out;
   out.Init(kToolName, cfg.log);
@@ -733,6 +772,7 @@ int Run(int argc, wchar_t** argv) {
     return 1;
   }
 
+  const size_t effective_jobs = ResolveJobCount(cfg.jobs, inputs.size());
   if (!cfg.quiet) {
     std::wstring header = std::wstring(L"pljpegli ") + kVersionW + L" | jpegli " +
                           pl::Utf8ToWide(JPEGLI_GIT_REV) + L" | " +
@@ -741,6 +781,10 @@ int Run(int argc, wchar_t** argv) {
     wchar_t pbuf[48];
     swprintf(pbuf, 48, L" | progressive %d", cfg.enc.progressive);
     header += pbuf;
+    if (effective_jobs > 1) {
+      swprintf(pbuf, 48, L" | jobs %zu", effective_jobs);
+      header += pbuf;
+    }
     header += L" | exif ";
     header += cfg.enc.keep_exif ? L"on" : L"off";
     header += L" | icc ";
@@ -780,26 +824,97 @@ int Run(int argc, wchar_t** argv) {
   pl::OutputReservations reserved(inputs);
   std::vector<std::wstring> failures;
   int ok_count = 0;
-  for (size_t idx = 0; idx < inputs.size(); ++idx) {
-    if (show_console_progress) out.UpdateProgress((int)idx);
-    const auto& input = inputs[idx];
-    std::wstring err;
-    bool ok = false;
+  std::mutex write_mutex;
+  if (effective_jobs <= 1) {
+    for (size_t idx = 0; idx < inputs.size(); ++idx) {
+      if (show_console_progress) out.UpdateProgress((int)idx);
+      const auto& input = inputs[idx];
+      std::wstring err;
+      bool ok = false;
+      try {
+        ok = ProcessFile(factory.Get(), input, cfg, &out, &reserved,
+                         &write_mutex, &err);
+      } catch (const std::exception& e) {
+        err = L"unexpected error: " + pl::Utf8ToWide(e.what());
+      } catch (...) {
+        err = L"unexpected error";
+      }
+      if (ok) {
+        ++ok_count;
+      } else {
+        std::wstring msg = input + L": " + err;
+        failures.push_back(msg);
+        out.Error(msg);
+      }
+      if (show_window_progress) progress_window.Update(idx + 1);
+    }
+  } else {
+    std::atomic<size_t> next{0};
+    std::atomic<int> ok_atomic{0};
+    std::mutex failures_mutex;
+    std::mutex progress_mutex;
+    size_t progress_done = 0;
+    auto report_done = [&]() {
+      std::lock_guard<std::mutex> lock(progress_mutex);
+      ++progress_done;
+      if (show_console_progress) out.UpdateProgress((int)progress_done);
+      if (show_window_progress) progress_window.Update(progress_done);
+    };
+    auto worker_fn = [&]() {
+      const HRESULT co_hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+      const bool co_ready = SUCCEEDED(co_hr);
+      ComPtr<IWICImagingFactory> worker_factory;
+      std::wstring setup_error;
+      if (!co_ready) {
+        setup_error = L"COM initialization failed";
+      } else if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr,
+                                         CLSCTX_INPROC_SERVER,
+                                         IID_PPV_ARGS(&worker_factory)))) {
+        setup_error = L"Windows Imaging Component (WIC) is not available";
+      }
+      for (;;) {
+        const size_t idx = next.fetch_add(1);
+        if (idx >= inputs.size()) break;
+        const auto& input = inputs[idx];
+        std::wstring err = setup_error;
+        bool ok = false;
+        if (setup_error.empty()) {
+          try {
+            ok = ProcessFile(worker_factory.Get(), input, cfg, &out,
+                             &reserved, &write_mutex, &err);
+          } catch (const std::exception& e) {
+            err = L"unexpected error: " + pl::Utf8ToWide(e.what());
+          } catch (...) {
+            err = L"unexpected error";
+          }
+        }
+        if (ok) {
+          ok_atomic.fetch_add(1);
+        } else {
+          std::wstring msg = input + L": " + err;
+          {
+            std::lock_guard<std::mutex> lock(failures_mutex);
+            failures.push_back(msg);
+          }
+          out.Error(msg);
+        }
+        report_done();
+      }
+      if (co_ready) CoUninitialize();
+    };
+    std::vector<std::thread> workers;
     try {
-      ok = ProcessFile(factory.Get(), input, cfg, &out, &reserved, &err);
-    } catch (const std::exception& e) {
-      err = L"unexpected error: " + pl::Utf8ToWide(e.what());
+      workers.reserve(effective_jobs);
+      for (size_t i = 0; i < effective_jobs; ++i) {
+        workers.emplace_back(worker_fn);
+      }
     } catch (...) {
-      err = L"unexpected error";
+      // Keep going with whatever workers started; if none did, use this
+      // thread so every input is still processed.
     }
-    if (ok) {
-      ++ok_count;
-    } else {
-      std::wstring msg = input + L": " + err;
-      failures.push_back(msg);
-      out.Error(msg);
-    }
-    if (show_window_progress) progress_window.Update(idx + 1);
+    if (workers.empty()) worker_fn();
+    for (auto& worker : workers) worker.join();
+    ok_count = ok_atomic.load();
   }
   if (show_console_progress) out.EndProgress();
   if (show_window_progress) progress_window.Close();

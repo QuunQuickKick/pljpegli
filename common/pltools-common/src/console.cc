@@ -83,6 +83,7 @@ void ShowMessageBox(const std::wstring& title, const std::wstring& message,
 Output::~Output() { Close(); }
 
 void Output::Init(const std::wstring& app_id, bool want_log) {
+  std::lock_guard<std::mutex> lock(mutex_);
   app_id_ = IsSimpleAppId(app_id) ? app_id : L"pltools";
   h_out_ = GetStdHandle(STD_OUTPUT_HANDLE);
   h_err_ = GetStdHandle(STD_ERROR_HANDLE);
@@ -113,40 +114,47 @@ void Output::Init(const std::wstring& app_id, bool want_log) {
 }
 
 void Output::BeginProgress(int total) {
+  std::lock_guard<std::mutex> lock(mutex_);
   if (!h_out_is_console_ || total < 2) return;
   progress_total_ = total;
   DrawProgress(0);
 }
 
 void Output::UpdateProgress(int done) {
+  std::lock_guard<std::mutex> lock(mutex_);
   if (!h_out_is_console_ || progress_total_ < 2) return;
   DrawProgress(done);
 }
 
 void Output::EndProgress() {
+  std::lock_guard<std::mutex> lock(mutex_);
   if (progress_total_ <= 0) return;
   EraseProgress();
   progress_total_ = 0;
 }
 
 void Output::Info(const std::wstring& msg) {
+  std::lock_guard<std::mutex> lock(mutex_);
   EraseProgress();
   if (h_out_) WriteHandle(h_out_, msg + L"\r\n");
   WriteLog(L"INFO  " + msg);
 }
 
 void Output::Error(const std::wstring& msg) {
+  std::lock_guard<std::mutex> lock(mutex_);
   EraseProgress();
   if (h_err_) WriteHandle(h_err_, L"error: " + msg + L"\r\n");
   WriteLog(L"ERROR " + msg);
 }
 
 void Output::Raw(const std::wstring& msg) {
+  std::lock_guard<std::mutex> lock(mutex_);
   EraseProgress();
   if (h_out_) WriteHandle(h_out_, msg);
 }
 
 void Output::Close() {
+  std::lock_guard<std::mutex> lock(mutex_);
   EraseProgress();
   if (log_) {
     fclose(log_);

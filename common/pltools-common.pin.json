@@ -2,7 +2,7 @@
     "schema":  1,
     "project":  "pltools-common",
     "version":  "0.10.3",
-    "commit":  "1cd76dd28b2624130efcc46ed834c4ada5e650c1",
+    "commit":  "5842dcbbcb76bef289e5be49b194c3a869e5caa8",
     "repository":  "https://github.com/QuunQuickKick/plcommon.git",
     "files":  [
                   {
@@ -35,7 +35,7 @@
                   },
                   {
                       "path":  "include/pl/console.h",
-                      "sha256":  "a440e96705bfc32fe155865639f415e75dc927fa552a8e865c578ec7c3659444"
+                      "sha256":  "27f59ff4afd01b251c0a9df065aa7cbcafed41273607b90761ff95015d843a5c"
                   },
                   {
                       "path":  "include/pl/exif.h",
@@ -51,7 +51,7 @@
                   },
                   {
                       "path":  "include/pl/job.h",
-                      "sha256":  "19a50fd8c2f2d58d488ea55097771aa80dfb98d749230f1099df490563b071cd"
+                      "sha256":  "c8c1760b635764f055739c2ded7528bd10a5f62e2b4e291991228e2dd06728d0"
                   },
                   {
                       "path":  "include/pl/path.h",
@@ -87,7 +87,7 @@
                   },
                   {
                       "path":  "src/console.cc",
-                      "sha256":  "a3454949c8de388e319364923acfd0af22360faeb9790eca7778ceef67d14360"
+                      "sha256":  "699f07f98372cb171b5cf3755ac5abe4bf77ee1719174d7e3e47b8a49a626a1d"
                   },
                   {
                       "path":  "src/exif.cc",
@@ -111,7 +111,7 @@
                   },
                   {
                       "path":  "src/job.cc",
-                      "sha256":  "da405d722b5c4efb3eabd94dd798d1930dc954060e898ad3b24a8b2d0f00ed56"
+                      "sha256":  "5d9f251435082199a21cbaef5be59536ccc9092817ebdb533181b93ff24c0935"
                   },
                   {
                       "path":  "src/path.cc",
@@ -135,7 +135,7 @@
                   },
                   {
                       "path":  "tests/test_main.cc",
-                      "sha256":  "1f6714630fe984384f7e27c6ca9bd6f4a7e0c9463b64deb8e59f3223c01b63d6"
+                      "sha256":  "44117991476e08562e6d23ae4a74786e4f6789fca9eb1a9ace38b63a55f78497"
                   },
                   {
                       "path":  "tests/test-import-scripts.ps1",

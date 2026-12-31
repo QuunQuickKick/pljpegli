@@ -3,14 +3,17 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
-#include <utility>
 #include <string>
+#include <thread>
+#include <utility>
 #include <vector>
 
 #include "pl/atomic_write.h"
+#include "pl/console.h"
 #include "pl/exif.h"
 #include "pl/file_io.h"
 #include "pl/iptc.h"
@@ -1451,6 +1454,117 @@ void TestBatchReservations() {
   }
 }
 
+void TestThreadSafeOutput() {
+  TempDir dir;
+  std::vector<wchar_t> old_env(32768, L'\0');
+  const DWORD old_len = GetEnvironmentVariableW(
+      L"LOCALAPPDATA", old_env.data(), (DWORD)old_env.size());
+  const bool old_too_long = old_len >= old_env.size();
+  const bool had_old = old_len > 0 && !old_too_long;
+  if (!old_too_long) {
+    CHECK(SetEnvironmentVariableW(L"LOCALAPPDATA", dir.path().c_str()));
+  }
+
+  constexpr int kThreads = 4;
+  constexpr int kMessages = 80;
+  std::vector<std::wstring> expected;
+  expected.reserve((size_t)kThreads * kMessages);
+  for (int t = 0; t < kThreads; ++t) {
+    for (int i = 0; i < kMessages; ++i) {
+      std::wstring msg = L"thread-" + std::to_wstring(t) + L" message-" +
+                         std::to_wstring(i) + L" ";
+      msg.append(120, L'x');
+      expected.push_back(std::move(msg));
+    }
+  }
+  {
+    pl::Output out;
+    out.Init(L"plcommon-output-test", true);
+    std::vector<std::thread> threads;
+    for (int t = 0; t < kThreads; ++t) {
+      threads.emplace_back([&, t] {
+        for (int i = 0; i < kMessages; ++i) {
+          out.Info(expected[(size_t)t * kMessages + i]);
+        }
+      });
+    }
+    for (auto& thread : threads) thread.join();
+    out.Close();
+  }
+
+  if (!old_too_long) {
+    if (had_old) {
+      CHECK(SetEnvironmentVariableW(L"LOCALAPPDATA", old_env.data()));
+    } else {
+      CHECK(SetEnvironmentVariableW(L"LOCALAPPDATA", nullptr));
+    }
+  }
+
+  bool ok = false;
+  const std::wstring log = pl::ReadTextFile(
+      (dir.path() / L"plcommon-output-test" / L"plcommon-output-test.log")
+          .wstring(),
+      &ok);
+  CHECK(ok);
+  std::vector<bool> seen(expected.size(), false);
+  size_t matched = 0;
+  size_t pos = 0;
+  while (pos <= log.size()) {
+    size_t end = log.find(L'\n', pos);
+    if (end == std::wstring::npos) end = log.size();
+    std::wstring line = log.substr(pos, end - pos);
+    if (!line.empty() && line.back() == L'\r') line.pop_back();
+    const size_t marker = line.find(L"INFO  thread-");
+    if (marker != std::wstring::npos) {
+      const std::wstring payload = line.substr(marker + 6);
+      bool found = false;
+      for (size_t i = 0; i < expected.size(); ++i) {
+        if (payload == expected[i]) {
+          CHECK(!seen[i]);
+          seen[i] = true;
+          ++matched;
+          found = true;
+          break;
+        }
+      }
+      CHECK(found);
+    }
+    if (end == log.size()) break;
+    pos = end + 1;
+  }
+  CHECK(matched == expected.size());
+}
+
+void TestThreadSafeReservations() {
+  TempDir dir;
+  std::vector<std::wstring> inputs;
+  for (int i = 0; i < 8; ++i) {
+    const std::wstring path = dir.file(L"input-" + std::to_wstring(i) + L".tif");
+    CHECK(WriteBytes(path, {1}));
+    inputs.push_back(path);
+  }
+  pl::OutputReservations reserved(inputs);
+  constexpr int kThreads = 4;
+  constexpr int kPerThread = 50;
+  std::atomic<bool> ok{true};
+  std::vector<std::thread> threads;
+  for (int t = 0; t < kThreads; ++t) {
+    threads.emplace_back([&, t] {
+      for (int i = 0; i < kPerThread; ++i) {
+        const std::wstring path = dir.file(
+            L"out-" + std::to_wstring(t) + L"-" + std::to_wstring(i) +
+            L".bin");
+        if (reserved.Contains(path)) ok.store(false);
+        reserved.Add(path);
+        if (!reserved.Contains(path)) ok.store(false);
+      }
+    });
+  }
+  for (auto& thread : threads) thread.join();
+  CHECK(ok.load());
+  CHECK(reserved.size() == inputs.size() + (size_t)kThreads * kPerThread);
+}
+
 void TestWicHelpers() {
   CHECK(pl::IsWicGrayPixelFormat(GUID_WICPixelFormat8bppGray));
   CHECK(pl::IsWicGrayPixelFormat(GUID_WICPixelFormat4bppGray));
@@ -1523,6 +1637,8 @@ int main() {
   TestTiffExifExtraction();
   TestIptcHelpers();
   TestBatchReservations();
+  TestThreadSafeOutput();
+  TestThreadSafeReservations();
   TestWicHelpers();
   if (g_failures != 0) {
     std::fprintf(stderr, "%d check(s) failed\n", g_failures);

@@ -40,6 +40,7 @@ void OutputReservations::Add(const std::wstring& path) {
   Entry entry;
   entry.full_path = FullPathOf(path);
   entry.has_identity = ReadIdentity(path, &entry.identity);
+  std::lock_guard<std::mutex> lock(mutex_);
   for (const auto& existing : entries_) {
     if (_wcsicmp(existing.full_path.c_str(), entry.full_path.c_str()) == 0)
       return;
@@ -54,6 +55,7 @@ bool OutputReservations::Contains(const std::wstring& path) const {
   const std::wstring full = FullPathOf(path);
   Identity identity;
   const bool has_identity = ReadIdentity(path, &identity);
+  std::lock_guard<std::mutex> lock(mutex_);
   for (const auto& entry : entries_) {
     if (_wcsicmp(entry.full_path.c_str(), full.c_str()) == 0) return true;
     if (has_identity && entry.has_identity &&
@@ -61,6 +63,11 @@ bool OutputReservations::Contains(const std::wstring& path) const {
       return true;
   }
   return false;
+}
+
+size_t OutputReservations::size() const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return entries_.size();
 }
 
 }  // namespace pl
