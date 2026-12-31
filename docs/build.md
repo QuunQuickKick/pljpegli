@@ -47,7 +47,7 @@ python -m venv .venv
    - `JPEG_LIBRARY` / `JPEG_INCLUDE_DIR` に 3. の libjpeg-turbo を指定（cjpegli の JPEG 入力対応）。
 5. `pljpegli\` の `pljpegli.exe` を `build\pljpegli` でビルド（jpegli-static.lib と hwy.lib、WIC をリンク）。`pljpegli\CMakeLists.txt` は `VERSION` を直接読み込むため、CMake のキャッシュや環境変数に古いバージョンが残ることはない。
 6. 配布用フォルダを 2 つ作成する。
-   - `dist\`（メイン: `pljpegli.exe` 用）— `pljpegli.exe`・`pljpegli.ini`・`README.md`・`docs\`・`LICENSE`・`THIRD_PARTY_NOTICES.md`・`licenses\`（`jpegli-LICENSE` / `jpegli-PATENTS` / `LICENSE.highway` の 3 ファイル）
+   - `dist\`（メイン: `pljpegli.exe` 用）— `pljpegli.exe`・`pljpegli.ini`・`README.md`・`docs\`・`LICENSE`・`THIRD_PARTY_NOTICES.md`・`licenses\`（`jpegli-LICENSE` / `jpegli-PATENTS` / `LICENSE.highway` / `LICENSE.pltools-common` の 4 ファイル）
    - `dist-tools\`（`jpegli-tools` zip: 本家ツールの非公式ビルド）— `cjpegli.exe`・`djpegli.exe`・`docs\jpegli-tools.md` からコピーした `README.md`・`VERSION.txt`・`LICENSE`・`THIRD_PARTY_NOTICES.md`・`licenses\`（全 11 ファイル）
    - `VERSION.txt` と `build\jpegli-version.txt`（CI の zip 名用、`<jpegli-version>-<short-commit>` 形式）は、サブモジュールの上流コミット（フルハッシュ・日付）と `jpegli\lib\CMakeLists.txt` のバージョンから生成する。
    - パッケージ後に `dist\pljpegli.exe --version` を実行し、出力が `pljpegli <VERSION> ` で始まることを検証する（不一致ならビルド失敗）。
@@ -74,7 +74,7 @@ python -m venv .venv
 
 - `tests\make_testdata.py` は合成画像（1800×1200、sRGB ICC、GPS を含む EXIF、合成の広色域 ICC プロファイル「Test Wide Gamut RGB」）を生成します。DxO のサンプル写真など外部の素材には依存しません。
 - 生成される `tests\data\` と `tests\work\` は Git 管理外です（`.gitignore` 済み）。
-- テスト内容: `--version` 出力と `VERSION` の一致、16bit/8bit TIFF（無圧縮・LZW・Deflate/ZIP・PackBits）、16bit/8bit PNG、RGBA PNG、JPEG、BMP / GIF（画素のみの入力）、グレースケール 16bit、合成ワイドガマット ICC、ICC/EXIF 保持（GPS 含む）、EXIF の各値、XMP 保持（TIFF タグ 700・ビッグエンディアン TIFF・PNG 非圧縮 iTXt・JPEG APP1 標準 XMP）、IPTC 保持（JPEG APP13 / TIFF タグ 33723、`--no-iptc`、ini `keep_iptc`）、XMP のみの画像、APP1 の XMP → EXIF の順序、圧縮 iTXt XMP の展開・破損時の警告スキップ / 70KB XMP の警告・スキップ、Extended XMP の JPEG パススルー、XMP パディングの調整、65,504 / 65,505 バイトの XMP 境界、`--no-xmp` と ini `keep_xmp=false`、`_DxO` / `_openWith` / 任意接尾辞（ini の `temp_suffixes`・CLI の `--temp-suffix`）の命名・削除・`--keep-temp`、上書き/連番、`--no-overwrite`、ロック／読み取り専用の既存出力からの `-1` / `-2` フォールバック、パス別名での自己上書き防止、不正な `suffix` の拒否、`--no-progress` とリダイレクト時の進捗非表示、壊れた EXIF ポインタ・巨大 eXIf を持つ画像の耐性、各オプション、ini 読み込みと CLI 上書き、複数ファイル、エラー処理、Unicode パス、16bit 精度が 8bit より優れること、ログ出力。
+- テスト内容: `--version` 出力と `VERSION` の一致、16bit/8bit TIFF（無圧縮・LZW・Deflate/ZIP・PackBits）、16bit/8bit PNG、RGBA PNG、JPEG、BMP / GIF（画素のみの入力）、グレースケール 16bit、合成ワイドガマット ICC、ICC/EXIF 保持（GPS 含む）、EXIF の各値、XMP 保持（TIFF タグ 700・ビッグエンディアン TIFF・PNG 非圧縮 iTXt・JPEG APP1 標準 XMP）、IPTC 保持（JPEG APP13 / TIFF タグ 34377・33723 / PNG raw profile、`--no-iptc`、ini `keep_iptc`）、XMP のみの画像、APP1 の XMP → EXIF の順序、圧縮 iTXt XMP の展開・破損時の警告スキップ / 70KB XMP の警告・スキップ、Extended XMP の JPEG パススルー、XMP パディングの調整、65,504 / 65,505 バイトの XMP 境界、`--no-xmp` と ini `keep_xmp=false`、`_DxO` / `_openWith` / 任意接尾辞（ini の `temp_suffixes`・CLI の `--temp-suffix`）の命名・削除・`--keep-temp`、上書き/連番、`--no-overwrite`、ロック／読み取り専用の既存出力からの `-1` / `-2` フォールバック、パス別名での自己上書き防止、不正な `suffix` の拒否、`--no-progress` とリダイレクト時の進捗非表示、壊れた EXIF ポインタ・巨大 eXIf を持つ画像の耐性、各オプション、ini 読み込みと CLI 上書き、複数ファイル、複数ファイルの自動並列処理（`--jobs`）と並列出力の衝突回避、エラー処理、Unicode パス、16bit 精度が 8bit より優れること、ログ出力。
 
 ## ディレクトリ構成
 
@@ -151,7 +151,7 @@ pljpegli\
 6. `-Push` なし: ローカルで完了（push 用コマンドを表示）。`-Push` あり: `main` とタグを `origin` へ push
 
 - タグを push すると GitHub Actions がビルド・テスト・zip 作成を行い、Releases に `v<version>` と次の 2 つの zip が作成されます。
-  - `pljpegli-<version>-windows-x64.zip`（メイン: `pljpegli.exe` / `pljpegli.ini` / `README.md` / `docs\` / `LICENSE` / `THIRD_PARTY_NOTICES.md` / `licenses\` 3 ファイル）
+  - `pljpegli-<version>-windows-x64.zip`（メイン: `pljpegli.exe` / `pljpegli.ini` / `README.md` / `docs\` / `LICENSE` / `THIRD_PARTY_NOTICES.md` / `licenses\` 4 ファイル）
   - `jpegli-tools-<jpegli-version>-<short-commit>-unofficial-windows-x64.zip`（本家ツールの非公式ビルド: `cjpegli.exe` / `djpegli.exe` / `README.md` / `VERSION.txt` / `LICENSE` / `THIRD_PARTY_NOTICES.md` / `licenses\` 11 ファイル）
 - タグに `-` が含まれる場合（例: `v0.3.0-beta.1`）は Pre-release になります。
 - 未公開のリポジトリ（`origin` なし）では `-Push` はエラーになります。公開指示があるまでは `-Push` を付けずにローカルで版を更新し、公開時に push します。
@@ -177,7 +177,7 @@ pljpegli\
 
 SemVer の `0.y.z`（初期開発）で運用します。
 
-- 現在のバージョン: **0.2.0**
+- 現在のバージョン: **0.3.0**
 - `0.1.1` — バグ修正・ドキュメントのみ
 - `0.2.0` — オプション追加、設定キー追加、出力名や挙動の変更（0.x では破壊的変更も minor 側で吸収）。XMP 保持（`keep_xmp` / `--no-xmp`）、進捗表示（コンソール進捗バー／PhotoLab 起動時の進捗ウィンドウ、`progress` / `--no-progress`）、ロック・読み取り専用出力の `-1` / `-2` フォールバックを追加
 - `0.3.0` — IPTC（IIM）保持（`keep_iptc` / `--no-iptc`）、XMP の対応拡張（PNG の圧縮 iTXt、JPEG の Extended XMP パススルー、パディング調整）、TIFF EXIF の直接解析、複数入力の自動並列処理（`jobs` / `--jobs`）と並列出力の競合回避、共通コア（plcommon）への移行

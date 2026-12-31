@@ -6,7 +6,7 @@
 // PhotoLab's "Export to application" renders the selected images (typically
 // 16-bit TIFF or PNG) and launches this executable with the temporary file
 // paths. pljpegli decodes them through Windows Imaging Component (TIFF, PNG,
-// JPEG, ...), keeps the embedded ICC profile and EXIF/XMP metadata, and
+// JPEG, ...), keeps the embedded ICC profile and EXIF/XMP/IPTC metadata, and
 // encodes the result with Google's jpegli.
 
 #include <windows.h>

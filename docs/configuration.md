@@ -23,12 +23,12 @@
 | `log` | `true` | `%LOCALAPPDATA%\pljpegli\pljpegli.log` に追記（2MB を超えたら `.old` にローテーション）。 |
 | `gui_errors` | `true` | コンソールなしで起動されたとき、エラーをメッセージボックスで表示する。 |
 | `progress` | `true` | 進捗表示を有効にする。コンソールあり（ターミナル実行）の場合は 2 つ以上の入力で 1 行の進捗バー（例: `[##########----------]  50% ( 5/10)`）を表示（リダイレクト時は非表示）。コンソールがなく、標準出力・標準エラーがパイプやファイルへリダイレクトされていない場合（PhotoLab 起動時など）のみ、小さな最前面の進捗ウィンドウを表示し、1 ファイルでもアニメーションする不定形バーを出す（全ファイル完了で自動的に閉じる）。`--quiet` で無効。ログファイルには書かない。CLI の `--no-progress` でも無効にできる。 |
-| `jobs` | `0` | 同時に処理する入力ファイル数。`0` は自動（既定。論理 CPU 数と上限 4 の小さい方と入力件数の小さい方）、`1` は逐次実行、2 以上は明示指定。複数入力のデコードとエンコードを並列化し、`pljpegli` 自体は画像単位の内部スレッドを持たない。CLI の `--jobs N` で上書きできる。 |
+| `jobs` | `0` | 同時に処理する入力ファイル数。`0` は自動（既定。論理 CPU 数・上限 4・入力件数のうち最も小さい値）、`1` は逐次実行、2 以上は明示指定。複数入力のデコードとエンコードを並列化し、`pljpegli` 自体は画像単位の内部スレッドを持たない。CLI の `--jobs N` で上書きできる。 |
 
 ## おすすめ設定の目安
 
 - **画質優先（既定）**: `distance=1.0`, `chroma=444`, `progressive=2`
-- **写真配布用にサイズを抑えたい**: `distance=1.0`（または `quality=90`）, `chroma=420` → 既定より約 13% 小さい
+- **写真配布用にサイズを抑えたい**: `distance=1.0`（または `quality=90`）, `chroma=420` → 既定より約 10〜20% 小さい（画像による。8.4MP の参考値では約 13% 減、写真サンプルでは約 20% 減）
 - **さらに高画質**: `quality=95`, `chroma=444`（または `chroma=420`）
 
 ## 圧縮サイズの目安
@@ -52,7 +52,7 @@
 ## 制限事項・補足
 
 - 保持するメタデータは **ICC プロファイル・EXIF・XMP・IPTC** です。IPTC は JPEG APP13 Photoshop IRB（8BIM 0x0404）、クラシック TIFF のタグ 34377 / 33723、PNG の raw profile（`Raw profile type iptc`）から取得し、JPEG の APP13 Photoshop IRB として格納します。JUMBF / JPEG コメント / その他の PNG テキストチャンクはコピーしません。
-- XMP の取得は、TIFF はタグ 700（WIC で取れなければクラシック TIFF の IFD0 を直接解析）、PNG は iTXt / tEXt / zTXt の `XML:com.adobe.xmp`（非圧縮・zlib 圧縮）、JPEG は標準 APP1 XMP です。JPEG 入力の Extended XMP は標準 XMP がある場合に限り、生の APP1 セグメントとして出力 JPEG へそのまま保持します。PNG の圧縮テキスト（iTXt / zTXt）は zlib で展開して保持し、壊れている場合は警告を出してスキップします。BMP / GIF 入力には EXIF / XMP はありません（ICC は WIC が返す場合のみ保持）。
+- XMP の取得は、TIFF はタグ 700（WIC で取れなければクラシック TIFF の IFD0 を直接解析）、PNG は iTXt / tEXt / zTXt の `XML:com.adobe.xmp`（非圧縮・zlib 圧縮）、JPEG は標準 APP1 XMP です。JPEG 入力の Extended XMP は標準 XMP がある場合に限り、生の APP1 セグメントとして出力 JPEG へそのまま保持します。PNG の圧縮テキスト（iTXt / zTXt）は zlib で展開して保持し、壊れている場合は警告を出してスキップします。BMP / GIF 入力には EXIF / XMP / IPTC はありません（ICC は WIC が返す場合のみ保持）。
 - 出力 JPEG のマーカー順は ICC（APP2）→ XMP（APP1、Extended XMP を含む）→ EXIF（APP1）→ IPTC（APP13）です。XMP 本体が 65,504 バイトを超える場合は、まずパディング空白を削って収め、それでも収まらない場合だけ警告してスキップします。
 - pljpegli は XYB モードには対応していません（通常の YCbCr JPEG のみ）。XYB が必要な場合は本家 `cjpegli.exe --xyb` を直接使ってください（ただし XYB を正しく表示できるデコーダは限られます）。
 - 色変換は行いません。出力 JPEG の色は PhotoLab のエクスポート設定（埋め込まれる ICC）に依存します。

@@ -6,7 +6,8 @@ license texts are bundled with the binary distributions and are also present
 in the corresponding source directories / submodules.
 
 - `pljpegli.exe` is distributed in `pljpegli-<version>-windows-x64.zip`
-  together with the license files in `dist/licenses/` (jpegli + Highway only).
+  together with the license files in `dist/licenses/` (jpegli, Highway, and
+  the vendored pltools common core).
 - `cjpegli.exe` and `djpegli.exe` are distributed in the separate, unofficial
   `jpegli-tools-<jpegli-version>-<commit>-unofficial-windows-x64.zip` together
   with all license files in `dist-tools/licenses/` and a `VERSION.txt` that
@@ -34,7 +35,7 @@ redistributed with this project.
 - **skcms** (`96d9171`, BSD-3-Clause, Copyright (c) 2018 Google Inc.,
   https://github.com/google/skcms) is a submodule of jpegli, but this build
   uses lcms2 instead (`JPEGLI_ENABLE_SKCMS=OFF`). Its license is still included
-  in `dist/licenses/skcms-LICENSE` for completeness.
+  in `dist-tools/licenses/skcms-LICENSE` for completeness.
 - Only the core `lcms/src` sources (MIT) are compiled. The GPL-licensed lcms
   plugins (`third_party/lcms/plugins/`) and the `utils/` tools are not built
   or linked. The `contrib/` directories of libpng and zlib are not built either.
@@ -55,12 +56,14 @@ They are not linked into or distributed with the executables:
 
 ### Main zip (`pljpegli-<version>-windows-x64.zip`, for `pljpegli.exe`)
 
-Only jpegli and Highway are linked into `pljpegli.exe`, so `dist/licenses/`
-contains:
+`pljpegli.exe` links jpegli and Highway as third-party libraries, and contains
+pljpegli's own code plus the vendored pltools common core (both BSD-3-Clause).
+`dist/licenses/` contains:
 
 - `jpegli-LICENSE` — BSD-3-Clause license of jpegli
 - `jpegli-PATENTS` — additional patent grant from the jpegli project
 - `LICENSE.highway` — Apache-2.0, BSD-3-Clause and CC0-1.0 texts for Highway
+- `LICENSE.pltools-common` — BSD-3-Clause license of the vendored pltools common core
 
 ### jpegli-tools zip (`jpegli-tools-<jpegli-version>-<commit>-unofficial-windows-x64.zip`, for `cjpegli.exe` / `djpegli.exe`)
 

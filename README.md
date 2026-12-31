@@ -6,7 +6,7 @@ Google の [jpegli](https://github.com/google/jpegli) を Windows x64 向けに�
 > 本プロジェクトは Google や DxO Labs とは無関係の非公式ツールであり、提携・承認・スポンサー関係はありません。
 > DxO および PhotoLab は DxO Labs の商標、Google および jpegli は Google LLC の商標またはプロジェクトです。
 
-**バージョン: 0.2.0** ／ Windows 10・11 x64 ／ ライセンス: BSD-3-Clause
+**バージョン: 0.3.0** ／ Windows 10・11 x64 ／ ライセンス: BSD-3-Clause
 
 ## 特徴
 
@@ -83,5 +83,6 @@ python -m venv .venv
 ## ライセンス
 
 - 本プロジェクトのコードは **BSD-3-Clause**（Copyright (c) 2026 QQK）です。[LICENSE](LICENSE) を参照してください。
+- 共通コア（`common\pltools-common\`、[plcommon](https://github.com/QuunQuickKick/plcommon) の固定コミット取り込み）は BSD-3-Clause（Copyright (c) 2026 QQK）です。ライセンス全文は `dist\licenses\LICENSE.pltools-common` に同梱しています。
 - jpegli は BSD-3-Clause（Copyright (c) the JPEG XL Project Authors）です。依存ライブラリのライセンスと著作権表示は [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) および `dist\licenses\` を参照してください。
 - 本ソフトウェアは Independent JPEG Group の成果物の一部に基づいています（"This software is based in part on the work of the Independent JPEG Group."）。

@@ -488,6 +488,12 @@ def main():
                         "--config", INI, os.path.join(DATA, "photo_srgb_8.tif")])
     check(rc == 0 and os.path.exists(p_shipped), f"shipped ini: rc={rc} {err}")
     check("config:" not in out, f"shipped ini should have no warnings: {out!r}")
+    with open(INI, encoding="utf-8") as f:
+        ini_text = f.read()
+    for needle in ("distance=1.0", "chroma=444", "progressive=2",
+                   "keep_exif=true", "keep_icc=true", "keep_xmp=true",
+                   "keep_iptc=true", "jobs=0"):
+        check(needle in ini_text, f"shipped ini should contain {needle!r}")
     if os.path.exists(p_shipped):
         check(jpeg_xmp(p_shipped) == XMP, "shipped ini default should keep XMP")
 

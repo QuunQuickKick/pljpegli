@@ -124,7 +124,7 @@ temp_suffixes=_DxO, _openWith, _NewSuffix
 | **GIF** | WIC が返す場合のみ（通常なし） | なし | なし（XMP DataXMP 拡張は非対応） | なし |
 
 - 出力 JPEG では、ICC を APP2、XMP を APP1（`http://ns.adobe.com/xap/1.0/\0` + XMP 本体、上限 65,504 バイト）、EXIF を APP1（`Exif\0\0` + TIFF）、IPTC を APP13（`Photoshop 3.0\0` + 8BIM 0x0404）に格納します。マーカー順は ICC → XMP → EXIF → IPTC です。
-- JUMBF / JPEG コメント / PNG テキストチャンクは保持しません。
+- JUMBF / JPEG コメント / 保持対象以外の PNG テキストチャンクは保持しません。
 - 壊れた・巨大なメタデータは警告（`note:`）を出してスキップし、画像本体のエンコードは続行します。
 
 ## 本家ツール（別配布 `jpegli-tools`）の使い方
@@ -149,3 +149,4 @@ temp_suffixes=_DxO, _openWith, _NewSuffix
 - **以前のバージョンで作られた `元名_DxO.tif` が残っている**: 旧版は `_DxO` を中間ファイルと認識していませんでした。新版に差し替えて再エクスポートすると `元名_jpegli.jpg` が作られ、`元名_DxO.tif` は削除されます。旧版が作った `元名_DxO_jpegli.jpg` は不要であれば手動で削除してください。
 - **ICC プロファイルが出力に入らない**: PhotoLab のエクスポート設定でカラープロファイルを埋め込むようにしてください（ログの `ICC no` は元 TIFF に ICC が無いことを示します）。
 - **XMP が出力に含まれない**: ログに `note:` が出ていないか確認してください。パディングを削っても 65,504 バイトを超える XMP や、壊れた PNG の圧縮テキスト XMP は警告してスキップします。BMP / GIF 入力には XMP がありません。`--no-xmp` や `keep_xmp=false` が指定されていないかも確認してください。
+- **IPTC が出力に含まれない**: ログに `note:` が出ていないか確認してください。1 つの APP13 に収まらない IPTC や壊れた IRB・プロファイルは警告してスキップします。BMP / GIF 入力には IPTC がありません。`--no-iptc` や `keep_iptc=false` が指定されていないかも確認してください。

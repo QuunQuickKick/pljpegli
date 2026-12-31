@@ -16,7 +16,7 @@
    - 16bit 入力は 16bit のまま保持する。
    - **ICC**: `GetColorContexts` から取得（PNG の iCCP、TIFF のタグ 34675 へのフォールバックあり）。サイズ上限と `acsp` シグネチャを検証。
    - **EXIF**: JPEG は APP1 の `Exif\0\0` セグメント、PNG は `eXIf` チャンクを取得。TIFF はクラシック TIFF の IFD を直接解析し（`tiff_exif.cc`）、IFD0 の未知タグ・Rating、ExifIFD / GPS / Interop の全タグ、MakerNote のバイト列を保持した EXIF APP1 を構築する。画像構造タグと IFD1 サムネイルはコピーしない。BigTIFF や解析失敗時は WIC のメタデータリーダーから再構築し `note:` を出す。JPEG の APP1 上限（65,533 バイト）を超える場合は MakerNote → UserComment などの順で省略して `note:` を出す。
-   - **XMP**（`exif.cc`）: JPEG は APP1 標準 XMP（`http://ns.adobe.com/xap/1.0/\0`）を 1 パスで EXIF と同時に取得し、Extended XMP セグメントも生の APP1 ペイロードとして取得し、GUID・全長・オフセットの整合性と標準 XMP の `HasExtendedXMP` を検証したうえでオフセット順に出力 JPEG の標準 XMP 直後へ再格納する（標準 XMP が無い場合や不整合時は警告して標準 XMP のみ保持）。PNG は `iTXt` / `tEXt` / `zTXt` の `XML:com.adobe.xmp`（非圧縮・zlib 圧縮の両方。壊れた圧縮データは警告スキップ）。TIFF は WIC の `/ifd/{ushort=700}`（PROPVARIANT の型ゆれを吸収）→ 取得できなければクラシック TIFF の IFD0 タグ 700 を直接解析（リトル／ビッグ両対応、型 1/2/7。IFD0 とタグ値だけをシーク読み出しするためファイルサイズに依存しない）。上限 16 MiB、超過は警告スキップ。BMP / GIF は EXIF / XMP を取得しない。
+   - **XMP**（`exif.cc`）: JPEG は APP1 標準 XMP（`http://ns.adobe.com/xap/1.0/\0`）を 1 パスで EXIF と同時に取得し、Extended XMP セグメントも生の APP1 ペイロードとして取得し、GUID・全長・オフセットの整合性と標準 XMP の `HasExtendedXMP` を検証したうえでオフセット順に出力 JPEG の標準 XMP 直後へ再格納する（標準 XMP が無い場合や不整合時は警告して標準 XMP のみ保持）。PNG は `iTXt` / `tEXt` / `zTXt` の `XML:com.adobe.xmp`（非圧縮・zlib 圧縮の両方。壊れた圧縮データは警告スキップ）。TIFF は WIC の `/ifd/{ushort=700}`（PROPVARIANT の型ゆれを吸収）→ 取得できなければクラシック TIFF の IFD0 タグ 700 を直接解析（リトル／ビッグ両対応、型 1/2/7。IFD0 とタグ値だけをシーク読み出しするためファイルサイズに依存しない）。上限 16 MiB、超過は警告スキップ。BMP / GIF は EXIF / XMP を取得しない（IPTC も取得しない）。
    - **IPTC**（`iptc.cc`）: JPEG は APP13 の `Photoshop 3.0\0` 以降の Photoshop IRB（8BIM）から 0x0404（IPTC-NAA）を取得する。TIFF は IFD0 のタグ 34377（Photoshop IRB）を優先し、なければタグ 33723（IPTC-NAA）を取得する（LONG 型のバイト順も正規化）。PNG は iTXt / tEXt / zTXt の `Raw profile type iptc`（非圧縮・zlib 圧縮の 16 進プロファイル）から取得する。上限 16 MiB、1 つの APP13 ペイロードは 65,533 バイトまで。BMP / GIF からは取得しない。
    - メタデータは `WICDecodeMetadataCacheOnDemand` で読み、壊れた EXIF / XMP があっても画素のデコードは成功させる。メタデータの警告は `warnings` として `main.cc` に返し、`note: <file>: ...` として出力・ログ記録する。
 3. **出力名の決定**
@@ -48,7 +48,7 @@
 | 一時ファイル | GUID ベースのランダム名を `CREATE_NEW` で作成（予測可能な名前・既存ファイルの切り詰めを回避） |
 | パス検証 | `suffix` にパス区切りや不正なファイル名文字を許可しない |
 | サイズ上限 | 画素バッファ 2GiB、ICC は JPEG の 255 マーカー上限（約 16MB）＋`acsp` 検証、XMP は読み込み 16 MiB・JPEG APP1 出力は 65,504 バイト（超過は警告スキップ）、TIFF の直接 EXIF 抽出は APP1 65,533 バイト以下（上限超過時は MakerNote → UserComment などの順で省略）、PNG eXIf は 16 MiB まで読み込み、JPEG APP1 65,533 バイト超は EXIF をスキップ |
-| メタデータ読み込み | JPEG/PNG のメタデータ（EXIF/XMP）スキャンはファイル先頭 64MB まで、EXIF と XMP を 1 回の読み込み・1 パスで取得。PNG iTXt は各フィールドを境界チェック付きで解析。TIFF タグ 700 は WIC の複数型とクラシック TIFF 直接解析（LE/BE）に対応。WIC の PROPVARIANT は null・巨大配列をガード |
+| メタデータ読み込み | JPEG/PNG のメタデータ（EXIF/XMP/IPTC）は上限付きで読み込み、EXIF と XMP を 1 回の読み込み・1 パスで取得。PNG の iTXt / tEXt / zTXt は各フィールドを境界チェック付きで解析。TIFF タグ 700 は WIC の複数型とクラシック TIFF 直接解析（LE/BE）に対応。WIC の PROPVARIANT は null・巨大配列をガード |
 | 例外安全 | `std::bad_alloc` やファイルシステム例外を捕捉してエラー報告 |
 | 入力形式 | マジックバイトで形式を判定し、WIC のデコーダでデコード。RAW/DNG は非対応 |
 
