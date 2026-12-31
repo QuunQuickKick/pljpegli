@@ -191,17 +191,20 @@ bool DecodeImageWithWic(IWICImagingFactory* factory, const std::wstring& path,
   const uint32_t bytes_per_sample = deep ? 2 : 1;
   const uint32_t bytes_per_pixel = (uint32_t)channels * bytes_per_sample;
 
+  const bool direct_copy = IsEqualGUID(native, target) != 0;
   ComPtr<IWICFormatConverter> converter;
-  hr = factory->CreateFormatConverter(&converter);
-  if (FAILED(hr)) {
-    *err = FormatHr(L"WIC format converter", hr);
-    return false;
-  }
-  hr = converter->Initialize(frame.Get(), target, WICBitmapDitherTypeNone,
-                             nullptr, 0.0, WICBitmapPaletteTypeCustom);
-  if (FAILED(hr)) {
-    *err = FormatHr(L"pixel format conversion", hr);
-    return false;
+  if (!direct_copy) {
+    hr = factory->CreateFormatConverter(&converter);
+    if (FAILED(hr)) {
+      *err = FormatHr(L"WIC format converter", hr);
+      return false;
+    }
+    hr = converter->Initialize(frame.Get(), target, WICBitmapDitherTypeNone,
+                               nullptr, 0.0, WICBitmapPaletteTypeCustom);
+    if (FAILED(hr)) {
+      *err = FormatHr(L"pixel format conversion", hr);
+      return false;
+    }
   }
 
   const uint64_t stride64 = (uint64_t)w * bytes_per_pixel;
@@ -221,7 +224,11 @@ bool DecodeImageWithWic(IWICImagingFactory* factory, const std::wstring& path,
     *err = L"not enough memory to decode the image";
     return false;
   }
-  hr = converter->CopyPixels(nullptr, stride, (UINT)total64, out->pixels.data());
+  hr = direct_copy
+           ? frame->CopyPixels(nullptr, stride, (UINT)total64,
+                               out->pixels.data())
+           : converter->CopyPixels(nullptr, stride, (UINT)total64,
+                                   out->pixels.data());
   if (FAILED(hr)) {
     out->pixels.clear();
     *err = FormatHr(L"pixel decoding", hr);
