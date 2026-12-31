@@ -2,7 +2,7 @@
     "schema":  1,
     "project":  "pltools-common",
     "version":  "0.10.3",
-    "commit":  "1d7aeb4e64c20527e28cd2d465621558ae440e3c",
+    "commit":  "c3d5e4f5fc0f43539e643af1dbd7b83335070fbf",
     "repository":  "https://github.com/QuunQuickKick/plcommon.git",
     "files":  [
                   {
@@ -115,7 +115,7 @@
                   },
                   {
                       "path":  "src/metadata_reader.h",
-                      "sha256":  "34af60a2b2a7a7a327f09dc128a48bc61ca3078017557aeed7292c1d38f9f0a9"
+                      "sha256":  "d8ab6fe317d0dbccebb99288ab8c38135dd672b7f282dce83c6711c90428bf2e"
                   },
                   {
                       "path":  "src/path.cc",

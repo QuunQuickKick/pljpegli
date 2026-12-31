@@ -60,7 +60,20 @@ class MetadataReader {
   }
 
   bool ReadByte(uint64_t offset, uint8_t* out) const {
-    return ReadAt(offset, out, 1);
+    if (offset >= size_) return false;
+    if (offset < cache_start_ ||
+        offset >= cache_start_ + (uint64_t)cache_size_) {
+      const size_t want = (size_t)std::min<uint64_t>(
+          sizeof(cache_), size_ - offset);
+      if (!ReadAt(offset, cache_, want)) {
+        cache_size_ = 0;
+        return false;
+      }
+      cache_start_ = offset;
+      cache_size_ = want;
+    }
+    *out = cache_[(size_t)(offset - cache_start_)];
+    return true;
   }
 
   bool ReadVector(uint64_t offset, size_t bytes,
@@ -84,6 +97,9 @@ class MetadataReader {
 
   HANDLE h_ = INVALID_HANDLE_VALUE;
   uint64_t size_ = 0;
+  mutable uint8_t cache_[4096] = {};
+  mutable uint64_t cache_start_ = 0;
+  mutable size_t cache_size_ = 0;
 };
 
 }  // namespace internal
